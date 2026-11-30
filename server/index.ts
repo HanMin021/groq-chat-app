@@ -22,12 +22,20 @@ import {
   addMessage,
   listConversations,
   deleteConversation,
+  renameConversation,
   type ChatMessage,
 } from './chats.js';
 import {
   listCasesForUser,
   createCase,
   parseNewCase,
+  isCategory,
+  markCaseRead,
+  setCaseCategory,
+  findSimilarOpenCases,
+  getAgentSkills,
+  setAgentSkills,
+  listTeamSkills,
   caseFormReason,
   CASE_FORM_TOOL,
   CASE_STATUSES,
@@ -85,6 +93,9 @@ import {
   messageFeedbackSchema,
   caseRatingSchema,
   insightsQuerySchema,
+  similarCasesSchema,
+  skillsSchema,
+  renameConversationSchema,
   validationMessage,
 } from './validation.js';
 
@@ -241,7 +252,7 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
     const tools = [SEARCH_KNOWLEDGE_TOOL, CASE_FORM_TOOL];
 
     let caseForm:
-      | { title: string; description: string; severity: string }
+      | { title: string; description: string; severity: string; category: string }
       | undefined;
 
     // From here on the reply is streamed: one line of JSON per event.
@@ -354,6 +365,7 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
               title: draft.title,
               description: draft.description,
               severity: draft.severity,
+              category: draft.category,
             };
             result = {
               ok: true,
@@ -492,11 +504,61 @@ app.post('/cases', requireAuth, async (req, res) => {
       res.status(404).json({ error: 'Conversation not found' });
       return;
     }
-    const caseNumber = await createCase(userId, newCase);
-    res.status(201).json({ caseNumber });
+    const created = await createCase(userId, newCase);
+    res.status(201).json({ caseNumber: created.id });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create case' });
+  }
+});
+
+// Before submitting a case: the customer's open cases that look like it.
+app.post('/cases/similar', requireAuth, async (req, res) => {
+  const parsed = similarCasesSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    res.json(
+      await findSimilarOpenCases(
+        res.locals.userId,
+        parsed.data.title,
+        parsed.data.description
+      )
+    );
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to check for similar cases' });
+  }
+});
+
+// Renames one of the customer's own chats.
+app.patch('/conversations/:id', requireAuth, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Conversation not found' });
+    return;
+  }
+  const parsed = renameConversationSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    const renamed = await renameConversation(
+      idResult.data,
+      res.locals.userId,
+      parsed.data.title
+    );
+    if (!renamed) {
+      res.status(404).json({ error: 'Conversation not found' });
+      return;
+    }
+    res.json(await listConversations(res.locals.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to rename conversation' });
   }
 });
 
@@ -597,7 +659,11 @@ app.get('/cases/:id/messages', requireAuth, async (req, res) => {
       res.status(404).json({ error: 'Case not found' });
       return;
     }
-    res.json(forCustomer(await listCaseMessages(idResult.data)));
+    const messages = await listCaseMessages(idResult.data);
+    // The customer is looking at the messages now, so the agent's replies
+    // are no longer new (this clears the badge on My cases).
+    await markCaseRead(idResult.data, res.locals.userId);
+    res.json(forCustomer(messages));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load messages' });
@@ -658,17 +724,32 @@ app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
     typeof req.query.severity === 'string' && req.query.severity !== ''
       ? req.query.severity
       : undefined;
+  const category =
+    typeof req.query.category === 'string' && req.query.category !== ''
+      ? req.query.category
+      : undefined;
+  // "me" = cases assigned to the agent asking; "unassigned" = nobody's yet.
+  const assigneeParam =
+    typeof req.query.assignee === 'string' ? req.query.assignee : '';
 
   if (
     (status && !CASE_STATUSES.includes(status)) ||
-    (severity && !SEVERITY_VALUES.includes(severity))
+    (severity && !SEVERITY_VALUES.includes(severity)) ||
+    (category && !isCategory(category)) ||
+    !['', 'me', 'unassigned'].includes(assigneeParam)
   ) {
     res.status(400).json({ error: 'Invalid filter' });
     return;
   }
+  const assignee =
+    assigneeParam === 'me'
+      ? (res.locals.userId as number)
+      : assigneeParam === 'unassigned'
+        ? ('unassigned' as const)
+        : undefined;
 
   try {
-    res.json(await listAllCases({ status, severity }));
+    res.json(await listAllCases({ status, severity, category, assignee }));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load cases' });
@@ -716,10 +797,14 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
     res.status(400).json({ error: validationMessage(parsed.error) });
     return;
   }
-  const { status, assignedTo } = parsed.data;
+  const { status, assignedTo, category } = parsed.data;
 
   try {
     if (status !== undefined && !(await setCaseStatus(id, status))) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    if (category !== undefined && !(await setCaseCategory(id, category))) {
       res.status(404).json({ error: 'Case not found' });
       return;
     }
@@ -870,6 +955,43 @@ app.post(
     }
   }
 );
+
+// ---------- Agent: skills (the case categories each agent handles) ----------
+
+// The agent's own skills, and the whole team's, so everyone can see who
+// handles what.
+app.get('/agent/skills', requireAuth, requireAgent, async (_req, res) => {
+  try {
+    const [mine, team] = await Promise.all([
+      getAgentSkills(res.locals.userId),
+      listTeamSkills(),
+    ]);
+    res.json({ mine, team });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load skills' });
+  }
+});
+
+// Each agent sets only their own skills.
+app.put('/agent/skills', requireAuth, requireAgent, async (req, res) => {
+  const parsed = skillsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    await setAgentSkills(res.locals.userId, parsed.data.categories);
+    const [mine, team] = await Promise.all([
+      getAgentSkills(res.locals.userId),
+      listTeamSkills(),
+    ]);
+    res.json({ mine, team });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to save skills' });
+  }
+});
 
 // ---------- Agent: supervisor dashboard ----------
 

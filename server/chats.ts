@@ -143,3 +143,21 @@ export async function deleteConversation(
       'UPDATE conversations SET deleted_at = SYSUTCDATETIME() WHERE id = @id AND user_id = @userId AND deleted_at IS NULL'
     );
 }
+// Renames one of the user's own chats. Returns false if it is not theirs.
+export async function renameConversation(
+  conversationId: number,
+  userId: number,
+  title: string
+): Promise<boolean> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('id', sql.Int, conversationId)
+    .input('userId', sql.Int, userId)
+    .input('title', sql.NVarChar(200), title)
+    .query(
+      `UPDATE conversations SET title = @title
+       WHERE id = @id AND user_id = @userId AND deleted_at IS NULL`
+    );
+  return (result.rowsAffected[0] ?? 0) > 0;
+}

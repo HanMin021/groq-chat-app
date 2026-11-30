@@ -2,6 +2,15 @@ import { z } from 'zod';
 
 export const SEVERITIES = ['low', 'medium', 'high', 'urgent'] as const;
 export const STATUSES = ['open', 'in_progress', 'resolved', 'closed'] as const;
+export const CATEGORIES = [
+  'login',
+  'audio',
+  'routing',
+  'reports',
+  'upgrades',
+  'licences',
+  'other',
+] as const;
 
 // A positive whole number, for ids that arrive in the address (e.g. /cases/12).
 export const idSchema = z.coerce.number().int().positive();
@@ -54,6 +63,7 @@ export const newCaseSchema = z.object({
     .min(1, 'Description is required.')
     .max(5000, 'Description must be at most 5000 characters.'),
   severity: z.enum(SEVERITIES, 'Choose a severity: low, medium, high or urgent.'),
+  category: z.enum(CATEGORIES, 'Choose a category.').default('other'),
   conversationId: z
     .number()
     .int()
@@ -65,6 +75,7 @@ export const newCaseSchema = z.object({
 export const caseUpdateSchema = z
   .object({
     status: z.enum(STATUSES, 'Invalid status.').optional(),
+    category: z.enum(CATEGORIES, 'Invalid category.').optional(),
     assignedTo: z
       .number('Invalid assignee.')
       .int('Invalid assignee.')
@@ -73,7 +84,10 @@ export const caseUpdateSchema = z
       .optional(),
   })
   .refine(
-    (v) => v.status !== undefined || v.assignedTo !== undefined,
+    (v) =>
+      v.status !== undefined ||
+      v.assignedTo !== undefined ||
+      v.category !== undefined,
     'Nothing to update'
   );
 
@@ -174,4 +188,27 @@ export const insightsQuerySchema = z.object({
     .default(30),
   // The viewer's time zone, in minutes ahead of UTC (Malaysia is 480).
   tz: z.coerce.number().int().min(-840).max(840).default(0),
+});
+
+// ---------- Possible duplicate cases ----------
+
+export const similarCasesSchema = z.object({
+  title: z.string().trim().max(200).default(''),
+  description: z.string().trim().max(5000).default(''),
+});
+
+// ---------- Agent skills ----------
+
+export const skillsSchema = z.object({
+  categories: z.array(z.enum(CATEGORIES, 'Invalid category.')).max(CATEGORIES.length),
+});
+
+// ---------- Renaming a chat ----------
+
+export const renameConversationSchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Please enter a name.')
+    .max(200, 'A name can be up to 200 characters.'),
 });

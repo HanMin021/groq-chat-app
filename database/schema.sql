@@ -103,6 +103,30 @@ IF COL_LENGTH(N'dbo.cases', N'rating') IS NULL
     rated_at       DATETIME2 NULL;
 GO
 
+/* ---------- case category, for auto-assignment (added later) ---------- */
+IF COL_LENGTH(N'dbo.cases', N'category') IS NULL
+  ALTER TABLE dbo.cases ADD
+    category NVARCHAR(40) NOT NULL
+      CONSTRAINT DF_cases_category DEFAULT 'other'
+      CONSTRAINT CK_cases_category CHECK (category IN
+        ('login', 'audio', 'routing', 'reports', 'upgrades', 'licences', 'other'));
+GO
+
+/* ---------- when the customer last read the agent's replies (added later) ---------- */
+IF COL_LENGTH(N'dbo.cases', N'customer_read_at') IS NULL
+  ALTER TABLE dbo.cases ADD customer_read_at DATETIME2 NULL;
+GO
+
+/* ---------- the case categories each agent handles ---------- */
+IF OBJECT_ID(N'dbo.agent_skills', N'U') IS NULL
+CREATE TABLE dbo.agent_skills (
+  user_id  INT NOT NULL REFERENCES dbo.users(id) ON DELETE CASCADE,
+  category NVARCHAR(40) NOT NULL
+           CHECK (category IN ('login', 'audio', 'routing', 'reports', 'upgrades', 'licences', 'other')),
+  PRIMARY KEY (user_id, category)
+);
+GO
+
 /* ---------- thumbs up / down on an assistant answer (one per answer) ---------- */
 IF OBJECT_ID(N'dbo.message_feedback', N'U') IS NULL
 CREATE TABLE dbo.message_feedback (

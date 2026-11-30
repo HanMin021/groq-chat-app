@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { listAgentCases, type AgentCaseSummary } from './api';
 import CaseDetail from './CaseDetail';
+import AgentSkills from './AgentSkills';
+import { CATEGORIES, CATEGORY_LABELS, categoryLabel } from './categories';
 
 type Props = {
   token: string;
@@ -40,6 +42,10 @@ export default function AgentDashboard({
   const [cases, setCases] = useState<AgentCaseSummary[]>([]);
   const [status, setStatus] = useState('');
   const [severity, setSeverity] = useState('');
+  const [category, setCategory] = useState('');
+  // '' = everyone's cases, 'me' = assigned to me, 'unassigned' = nobody's yet
+  const [assignee, setAssignee] = useState('');
+  const [showSkills, setShowSkills] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -56,7 +62,7 @@ export default function AgentDashboard({
     let cancelled = false;
 
     function fetchCases() {
-      listAgentCases(token, { status, severity })
+      listAgentCases(token, { status, severity, category, assignee })
         .then((data) => {
           if (cancelled) return;
           setCases(data);
@@ -88,7 +94,7 @@ export default function AgentDashboard({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [token, status, severity, reloadKey]);
+  }, [token, status, severity, category, assignee, reloadKey]);
 
   function isNew(c: AgentCaseSummary) {
     return (
@@ -108,43 +114,85 @@ export default function AgentDashboard({
   }
 
   return (
-    <div className="flex h-screen flex-col bg-slate-50 dark:bg-slate-900">
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
+    <div className="flex h-dvh flex-col bg-slate-50 dark:bg-slate-900">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3 dark:border-slate-700 dark:bg-slate-800">
         <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
           Agent dashboard
         </h1>
-        <div className="flex items-center gap-4">
+        {/* On phones the buttons show only their icons */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-3">
+          <button
+            onClick={() => setShowSkills(true)}
+            title="My skills"
+            className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+          >
+            🎯<span className="hidden sm:inline"> My skills</span>
+          </button>
           <button
             onClick={onOpenInsights}
-            className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+            title="Insights"
+            className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
           >
-            📊 Insights
+            📊<span className="hidden sm:inline"> Insights</span>
           </button>
           <button
             onClick={onOpenKb}
-            className="rounded-lg bg-indigo-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-indigo-700"
+            title="Knowledge base"
+            className="rounded-lg bg-indigo-600 px-2 py-1 text-sm font-medium whitespace-nowrap text-white transition hover:bg-indigo-700 sm:px-3"
           >
-            📚 Knowledge base
+            📚<span className="hidden sm:inline"> Knowledge base</span>
           </button>
           <button
             onClick={onTryAssistant}
-            className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+            title="Try the assistant"
+            className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
           >
-            ✦ Try the assistant
+            ✦<span className="hidden sm:inline"> Try the assistant</span>
           </button>
           <button
             onClick={onLogout}
-            className="text-sm text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+            className="text-sm whitespace-nowrap text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
           >
             Log out
           </button>
         </div>
       </header>
 
+      {showSkills && (
+        <AgentSkills token={token} onClose={() => setShowSkills(false)} />
+      )}
+
       <div className="flex min-h-0 flex-1">
-        {/* Left side: filters and the case list */}
-        <section className="flex w-full min-w-0 flex-col border-r border-slate-200 md:w-1/2 dark:border-slate-700">
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800">
+        {/* Left side: filters and the case list. On phones it hides while a case is open. */}
+        <section
+          className={`min-w-0 flex-col border-r border-slate-200 md:flex md:w-1/2 dark:border-slate-700 ${
+            selectedId === null ? 'flex w-full' : 'hidden'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-3 sm:px-4 dark:border-slate-700 dark:bg-slate-800">
+            <select
+              value={assignee}
+              onChange={(e) => setAssignee(e.target.value)}
+              className={selectClass}
+              aria-label="Filter by agent"
+            >
+              <option value="">Everyone's cases</option>
+              <option value="me">Assigned to me</option>
+              <option value="unassigned">Unassigned</option>
+            </select>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className={selectClass}
+              aria-label="Filter by category"
+            >
+              <option value="">All categories</option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {CATEGORY_LABELS[c]}
+                </option>
+              ))}
+            </select>
             <select
               value={status}
               onChange={(e) => setStatus(e.target.value)}
@@ -227,6 +275,7 @@ export default function AgentDashboard({
                 </div>
                 <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-500 dark:text-slate-400">
                   <span>{statusLabel[c.status] ?? c.status}</span>
+                  <span>{categoryLabel(c.category)}</span>
                   <span>{c.customer_email}</span>
                   <span>
                     {c.assigned_email
@@ -240,19 +289,31 @@ export default function AgentDashboard({
           </div>
         </section>
 
-                {/* Right side: case details */}
-        <section className="hidden min-w-0 flex-1 overflow-y-auto md:block">
+        {/* Right side: case details. On phones it takes the whole screen. */}
+        <section
+          className={`min-w-0 flex-1 overflow-y-auto md:block ${
+            selectedId === null ? 'hidden' : 'block'
+          }`}
+        >
           {selectedId === null ? (
             <p className="p-6 text-sm text-slate-400">
               Select a case to see its details.
             </p>
           ) : (
-            <CaseDetail
-              key={selectedId}
-              token={token}
-              caseId={selectedId}
-              onChanged={load}
-            />
+            <>
+              <button
+                onClick={() => setSelectedId(null)}
+                className="m-3 mb-0 rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 hover:bg-slate-200 md:hidden dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+              >
+                ← Back to cases
+              </button>
+              <CaseDetail
+                key={selectedId}
+                token={token}
+                caseId={selectedId}
+                onChanged={load}
+              />
+            </>
           )}
         </section>
       </div>

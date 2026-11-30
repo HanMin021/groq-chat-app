@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { caseFormReason, parseNewCase } from './cases.js';
+import {
+  caseFormReason,
+  looksLikeDuplicate,
+  parseNewCase,
+  similarity,
+} from './cases.js';
+import {
+  newCaseSchema,
+  renameConversationSchema,
+  skillsSchema,
+} from './validation.js';
 import { scoreArticle, searchTerms, stem, words } from './kb.js';
 
 describe('parseNewCase (the case draft the AI sends back)', () => {
@@ -14,6 +24,7 @@ describe('parseNewCase (the case draft the AI sends back)', () => {
       title: 'Audio problem',
       description: 'No sound on calls',
       severity: 'high',
+      category: 'other',
       conversationId: 7,
     });
   });
@@ -153,5 +164,79 @@ describe('caseFormReason (spotting knowledge gaps from the case form)', () => {
     expect(caseFormReason('{"title":"x"}')).toBeNull();
     expect(caseFormReason('{"reason":"something_else"}')).toBeNull();
     expect(caseFormReason('not json')).toBeNull();
+  });
+});
+
+describe('case categories', () => {
+  it('keeps a known category from the AI', () => {
+    const draft = JSON.stringify({
+      title: 'No audio',
+      description: 'Silence',
+      severity: 'high',
+      category: 'audio',
+    });
+    expect(parseNewCase(draft, 1)?.category).toBe('audio');
+  });
+
+  it('files an unknown category as "other"', () => {
+    const draft = JSON.stringify({
+      title: 'T',
+      description: 'D',
+      severity: 'low',
+      category: 'bananas',
+    });
+    expect(parseNewCase(draft, 1)?.category).toBe('other');
+  });
+
+  it('defaults the category to "other" on the case form', () => {
+    const parsed = newCaseSchema.parse({ title: 'T', description: 'D', severity: 'low' });
+    expect(parsed.category).toBe('other');
+    expect(
+      newCaseSchema.safeParse({ title: 'T', description: 'D', severity: 'low', category: 'x' })
+        .success
+    ).toBe(false);
+  });
+
+  it('accepts only known categories as agent skills', () => {
+    expect(skillsSchema.safeParse({ categories: ['audio', 'login'] }).success).toBe(true);
+    expect(skillsSchema.safeParse({ categories: [] }).success).toBe(true);
+    expect(skillsSchema.safeParse({ categories: ['cooking'] }).success).toBe(false);
+  });
+});
+
+describe('possible duplicate cases', () => {
+  it('scores texts with the same words as alike', () => {
+    expect(similarity('One-way audio on calls', 'Calls have one-way audio')).toBe(1);
+    expect(similarity('Agents cannot log in', 'Report is missing data')).toBe(0);
+  });
+
+  it('flags a new case that repeats an open one', () => {
+    expect(
+      looksLikeDuplicate(
+        'Customers hear one-way audio on calls since this morning',
+        'One-way audio on calls. Customers cannot hear our agents.'
+      )
+    ).toBe(true);
+  });
+
+  it('does not flag unrelated cases', () => {
+    expect(
+      looksLikeDuplicate(
+        'Agents cannot log in after the password change',
+        'Dashboard report shows missing data for last week'
+      )
+    ).toBe(false);
+  });
+
+  it('needs at least two shared words, so tiny titles do not all match', () => {
+    expect(looksLikeDuplicate('Audio', 'Audio problem with headset and VPN')).toBe(false);
+  });
+});
+
+describe('renaming a chat', () => {
+  it('trims the name and refuses an empty one', () => {
+    expect(renameConversationSchema.parse({ title: '  Audio issue  ' }).title).toBe('Audio issue');
+    expect(renameConversationSchema.safeParse({ title: '   ' }).success).toBe(false);
+    expect(renameConversationSchema.safeParse({ title: 'x'.repeat(201) }).success).toBe(false);
   });
 });

@@ -1,19 +1,41 @@
 import sql from 'mssql';
 import { getPool } from './db.js';
+import { searchTerms } from './kb.js';
 
 export type Severity = 'low' | 'medium' | 'high' | 'urgent';
+
+// What a case is about. Agents pick the categories they handle, and new
+// cases go to a matching agent. The same list is in database/schema.sql.
+export const CASE_CATEGORIES = [
+  'login',
+  'audio',
+  'routing',
+  'reports',
+  'upgrades',
+  'licences',
+  'other',
+] as const;
+export type Category = (typeof CASE_CATEGORIES)[number];
+
+export function isCategory(value: unknown): value is Category {
+  return CASE_CATEGORIES.includes(value as Category);
+}
 
 export type NewCase = {
   title: string;
   description: string;
   severity: Severity;
+  category: Category;
   conversationId?: number;
 };
 
+// Opens a case and assigns it straight away to the agent who handles its
+// category and has the fewest open or in-progress cases. If no agent handles
+// the category, the case stays unassigned for any agent to pick up.
 export async function createCase(
   userId: number,
   data: NewCase
-): Promise<number> {
+): Promise<{ id: number; assignedTo: number | null }> {
   const pool = await getPool();
   const result = await pool
     .request()
@@ -22,27 +44,107 @@ export async function createCase(
     .input('title', sql.NVarChar(200), data.title)
     .input('description', sql.NVarChar(sql.MAX), data.description)
     .input('severity', sql.NVarChar(20), data.severity)
+    .input('category', sql.NVarChar(40), data.category)
     .query(
-      `INSERT INTO cases (user_id, conversation_id, title, description, severity)
-       OUTPUT INSERTED.id
-       VALUES (@userId, @conversationId, @title, @description, @severity)`
+      `DECLARE @agent INT = (
+         SELECT TOP 1 u.id
+         FROM users u
+         JOIN agent_skills s ON s.user_id = u.id AND s.category = @category
+         WHERE u.role = 'agent'
+         ORDER BY (SELECT COUNT(*) FROM cases c
+                   WHERE c.assigned_to = u.id AND c.status IN ('open', 'in_progress')),
+                  u.id
+       );
+       INSERT INTO cases (user_id, conversation_id, title, description, severity, category, assigned_to)
+       OUTPUT INSERTED.id, INSERTED.assigned_to AS assignedTo
+       VALUES (@userId, @conversationId, @title, @description, @severity, @category, @agent);`
     );
-  return result.recordset[0].id;
+  return result.recordset[0];
 }
 
+// A customer's own cases. unread_replies counts agent messages the customer
+// has not opened yet (for the badge on My cases).
 export async function listCasesForUser(userId: number) {
   const pool = await getPool();
   const result = await pool
     .request()
     .input('userId', sql.Int, userId)
     .query(
-            `SELECT id, title, description, severity, status, created_at, updated_at,
-              rating, rating_comment
-       FROM cases
-       WHERE user_id = @userId
-       ORDER BY id DESC`
+      `SELECT c.id, c.title, c.description, c.severity, c.status, c.category,
+              c.created_at, c.updated_at, c.rating, c.rating_comment,
+              (SELECT COUNT(*) FROM case_messages m
+               WHERE m.case_id = c.id AND m.sender_role = 'agent'
+                 AND (c.customer_read_at IS NULL OR m.created_at > c.customer_read_at)
+              ) AS unread_replies
+       FROM cases c
+       WHERE c.user_id = @userId
+       ORDER BY c.id DESC`
     );
   return result.recordset;
+}
+
+// The customer has seen the agent's replies on this case.
+export async function markCaseRead(caseId: number, userId: number): Promise<void> {
+  const pool = await getPool();
+  await pool
+    .request()
+    .input('id', sql.Int, caseId)
+    .input('userId', sql.Int, userId)
+    .query(
+      'UPDATE cases SET customer_read_at = SYSUTCDATETIME() WHERE id = @id AND user_id = @userId'
+    );
+}
+
+// ---------- Possible duplicate cases ----------
+
+// How alike two texts are: the share of the shorter text's search words that
+// also appear in the other one (0 = nothing in common, 1 = all of them).
+export function similarity(a: string, b: string): number {
+  const ta = new Set(searchTerms(a));
+  const tb = new Set(searchTerms(b));
+  if (ta.size === 0 || tb.size === 0) return 0;
+  let shared = 0;
+  for (const t of ta) if (tb.has(t)) shared++;
+  return shared / Math.min(ta.size, tb.size);
+}
+
+// Treat cases as possible duplicates from this score, with at least
+// MIN_SHARED_WORDS words in common so tiny titles do not all match.
+export const DUPLICATE_THRESHOLD = 0.5;
+const MIN_SHARED_WORDS = 2;
+
+export function looksLikeDuplicate(a: string, b: string): boolean {
+  const shared = searchTerms(a).filter((t) => new Set(searchTerms(b)).has(t));
+  return new Set(shared).size >= MIN_SHARED_WORDS && similarity(a, b) >= DUPLICATE_THRESHOLD;
+}
+
+// The customer's open or in-progress cases that look like the new one.
+export async function findSimilarOpenCases(
+  userId: number,
+  title: string,
+  description: string
+) {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('userId', sql.Int, userId)
+    .query(
+      `SELECT id, title, description, status, created_at FROM cases
+       WHERE user_id = @userId AND status IN ('open', 'in_progress')
+       ORDER BY id DESC`
+    );
+  const newText = `${title} ${description}`;
+  return result.recordset
+    .filter((c: { title: string; description: string }) =>
+      looksLikeDuplicate(newText, `${c.title} ${c.description}`)
+    )
+    .slice(0, 3)
+    .map((c: { id: number; title: string; status: string; created_at: Date }) => ({
+      id: c.id,
+      title: c.title,
+      status: c.status,
+      created_at: c.created_at,
+    }));
 }
 
 // Why the AI shows the case form. Only used to spot knowledge gaps.
@@ -88,6 +190,12 @@ export const CASE_FORM_TOOL = {
           description:
             'urgent = Severity 1, high = Severity 2, medium = Severity 3, low = Severity 4.',
         },
+        category: {
+          type: 'string',
+          enum: CASE_CATEGORIES,
+          description:
+            'What the case is about. login = logging in, passwords, locked accounts. audio = no audio, one-way audio, poor call quality. routing = calls not reaching agents, queues, skills. reports = reports and dashboards. upgrades = upgrades, patches, versions. licences = licences, contracts, pricing. other = anything else.',
+        },
         reason: {
           type: 'string',
           enum: CASE_FORM_REASONS,
@@ -95,7 +203,7 @@ export const CASE_FORM_TOOL = {
             'Why the form is shown. not_in_knowledge_base = no article you found actually answers the question (even if the search returned some articles). customer_request = the customer asked for a case or a human. urgent = outage, angry customer, legal or safety. not_solved = the article steps did not fix the problem.',
         },
       },
-      required: ['title', 'description', 'severity', 'reason'],
+      required: ['title', 'description', 'severity', 'category', 'reason'],
     },
   },
 };
@@ -122,6 +230,8 @@ export function parseNewCase(
       title: args.title.trim().slice(0, 200),
       description: args.description.trim(),
       severity: args.severity as Severity,
+      // An unknown or missing category is filed as "other".
+      category: isCategory(args.category) ? args.category : 'other',
       conversationId,
     };
   } catch {
@@ -139,20 +249,33 @@ export const CASE_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
 export async function listAllCases(filter: {
   status?: string;
   severity?: string;
+  category?: string;
+  // A user id = cases assigned to that agent; 'unassigned' = nobody's yet.
+  assignee?: number | 'unassigned';
 }) {
   const pool = await getPool();
   const result = await pool
     .request()
     .input('status', sql.NVarChar(20), filter.status ?? null)
     .input('severity', sql.NVarChar(20), filter.severity ?? null)
+    .input('category', sql.NVarChar(40), filter.category ?? null)
+    .input(
+      'assignee',
+      sql.Int,
+      typeof filter.assignee === 'number' ? filter.assignee : null
+    )
+    .input('unassigned', sql.Bit, filter.assignee === 'unassigned')
     .query(
-      `SELECT c.id, c.title, c.severity, c.status, c.created_at, c.assigned_to,
+      `SELECT c.id, c.title, c.severity, c.status, c.category, c.created_at, c.assigned_to,
               u.email AS customer_email, a.email AS assigned_email
        FROM cases c
        JOIN users u ON u.id = c.user_id
        LEFT JOIN users a ON a.id = c.assigned_to
        WHERE (@status IS NULL OR c.status = @status)
          AND (@severity IS NULL OR c.severity = @severity)
+         AND (@category IS NULL OR c.category = @category)
+         AND (@assignee IS NULL OR c.assigned_to = @assignee)
+         AND (@unassigned = 0 OR c.assigned_to IS NULL)
        ORDER BY CASE c.severity
                   WHEN 'urgent' THEN 1
                   WHEN 'high' THEN 2
@@ -173,7 +296,7 @@ export async function getCaseDetail(caseId: number) {
     .query(
       `SELECT c.id, c.title, c.description, c.severity, c.status,
               c.created_at, c.updated_at, c.conversation_id, c.assigned_to,
-              c.rating, c.rating_comment, c.rated_at,
+              c.rating, c.rating_comment, c.rated_at, c.category,
               u.email AS customer_email, a.email AS assigned_email
        FROM cases c
        JOIN users u ON u.id = c.user_id
@@ -276,4 +399,80 @@ export async function addCaseNote(
        WHERE EXISTS (SELECT 1 FROM cases WHERE id = @caseId)`
     );
   return (result.rowsAffected[0] ?? 0) > 0;
+}
+// Returns false if no case with that id exists.
+export async function setCaseCategory(
+  caseId: number,
+  category: Category
+): Promise<boolean> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('id', sql.Int, caseId)
+    .input('category', sql.NVarChar(40), category)
+    .query(
+      'UPDATE cases SET category = @category, updated_at = SYSUTCDATETIME() WHERE id = @id'
+    );
+  return (result.rowsAffected[0] ?? 0) > 0;
+}
+
+// ---------- Agent skills: the categories each agent handles ----------
+
+export async function getAgentSkills(userId: number): Promise<Category[]> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('userId', sql.Int, userId)
+    .query('SELECT category FROM agent_skills WHERE user_id = @userId');
+  return result.recordset.map((r: { category: Category }) => r.category);
+}
+
+// Replaces an agent's skills with the given list.
+export async function setAgentSkills(
+  userId: number,
+  categories: Category[]
+): Promise<void> {
+  const pool = await getPool();
+  const tx = new sql.Transaction(pool);
+  await tx.begin();
+  try {
+    await new sql.Request(tx)
+      .input('userId', sql.Int, userId)
+      .query('DELETE FROM agent_skills WHERE user_id = @userId');
+    for (const category of new Set(categories)) {
+      await new sql.Request(tx)
+        .input('userId', sql.Int, userId)
+        .input('category', sql.NVarChar(40), category)
+        .query('INSERT INTO agent_skills (user_id, category) VALUES (@userId, @category)');
+    }
+    await tx.commit();
+  } catch (err) {
+    await tx.rollback();
+    throw err;
+  }
+}
+
+// Every agent with their skills and how many open cases they have, so the
+// team can see who handles what.
+export async function listTeamSkills() {
+  const pool = await getPool();
+  const result = await pool.request().query(
+    `SELECT u.id, u.email,
+            STUFF((SELECT ',' + s.category FROM agent_skills s
+                   WHERE s.user_id = u.id ORDER BY s.category
+                   FOR XML PATH('')), 1, 1, '') AS categories,
+            (SELECT COUNT(*) FROM cases c
+             WHERE c.assigned_to = u.id AND c.status IN ('open', 'in_progress')) AS open_cases
+     FROM users u
+     WHERE u.role = 'agent'
+     ORDER BY u.email`
+  );
+  return result.recordset.map(
+    (r: { id: number; email: string; categories: string | null; open_cases: number }) => ({
+      id: r.id,
+      email: r.email,
+      categories: r.categories ? r.categories.split(',') : [],
+      openCases: r.open_cases,
+    })
+  );
 }

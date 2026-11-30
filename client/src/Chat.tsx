@@ -10,6 +10,8 @@ import {
   deleteConversation,
   getMessages,
   listConversations,
+  listMyCases,
+  renameConversation,
   sendMessage,
   setMessageFeedback,
   type CaseDraft,
@@ -28,6 +30,8 @@ import { useTheme } from './useTheme';
 const MAX_MESSAGE_LENGTH = 4000;
 // The message box grows with the text up to this height, then scrolls.
 const MAX_INPUT_HEIGHT = 240;
+// How often to check for new agent replies on the customer's cases.
+const UNREAD_CHECK_MS = 20000;
 
 const SUGGESTIONS = [
   'Our agents cannot log in',
@@ -70,6 +74,10 @@ export default function Chat({
     id: number;
   } | null>(null);
   const { theme, toggleTheme } = useTheme();
+  // Phones: whether the chat list drawer is open.
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Agent replies on the customer's cases they have not read yet.
+  const [unreadReplies, setUnreadReplies] = useState(0);
 
   // Stop speaking if the chat screen closes.
   useEffect(() => stopSpeaking, []);
@@ -113,6 +121,33 @@ export default function Chat({
       .catch(() => {});
   }, [token]);
 
+  // Customers: count agent replies they have not read yet, for the badge on
+  // the My cases button. Checked every 20 seconds while the tab is visible.
+  useEffect(() => {
+    if (isAgent) return;
+    let cancelled = false;
+    function check() {
+      if (document.visibilityState !== 'visible') return;
+      listMyCases(token)
+        .then((cases) => {
+          if (!cancelled) {
+            setUnreadReplies(
+              cases.reduce((sum, c) => sum + (c.unread_replies ?? 0), 0)
+            );
+          }
+        })
+        .catch(() => {});
+    }
+    check();
+    const timer = setInterval(check, UNREAD_CHECK_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [token, isAgent]);
+
   // Stops showing a reply that is still streaming (used when switching chats).
   function abandonReply() {
     streamIdRef.current++;
@@ -139,6 +174,14 @@ export default function Chat({
     setCaseDraft(null);
     setConversationId(undefined);
     setError('');
+  }
+
+  async function handleRenameConversation(id: number, title: string) {
+    try {
+      setConversations(await renameConversation(token, id, title));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not rename chat');
+    }
   }
 
   async function handleDeleteConversation(id: number) {
@@ -262,75 +305,114 @@ export default function Chat({
   const remaining = MAX_MESSAGE_LENGTH - input.length;
 
   return (
-    <div className="flex h-screen bg-slate-50 dark:bg-slate-900">
+    <div className="flex h-dvh bg-slate-50 dark:bg-slate-900">
       <Sidebar
         conversations={conversations}
         activeId={conversationId}
-        onSelect={openConversation}
-        onNewChat={newChat}
+        onSelect={(id) => {
+          setSidebarOpen(false);
+          openConversation(id);
+        }}
+        onNewChat={() => {
+          setSidebarOpen(false);
+          newChat();
+        }}
         onDelete={handleDeleteConversation}
+        onRename={handleRenameConversation}
+        mobileOpen={sidebarOpen}
+        onCloseMobile={() => setSidebarOpen(false)}
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-sm text-white shadow-md shadow-violet-500/30">
+        <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3 dark:border-slate-700 dark:bg-slate-800">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            {/* Phones: the chat list opens as a drawer */}
+            <button
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Open chat list"
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-700"
+            >
+              <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-sm text-white shadow-md shadow-violet-500/30">
               ✦
             </div>
-            <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+            <h1 className="hidden truncate text-lg font-semibold text-slate-900 sm:block dark:text-slate-100">
               Support Assistant
             </h1>
           </div>
-          <div className="flex items-center gap-4">
+          {/* On phones the buttons show only their icons */}
+          <div className="flex items-center gap-1.5 sm:gap-3">
             {speechOutputSupported && (
               <button
                 onClick={() => {
                   if (speakReplies) stopSpeaking();
                   setSpeakReplies(!speakReplies);
                 }}
-                className={`rounded-lg px-3 py-1 text-sm font-medium transition ${
+                title={speakReplies ? 'Voice on' : 'Voice off'}
+                className={`rounded-lg px-2 py-1 text-sm font-medium transition sm:px-3 ${
                   speakReplies
                     ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-200'
                     : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
                 }`}
               >
-                {speakReplies ? '🔊 Voice on' : '🔈 Voice off'}
+                {speakReplies ? '🔊' : '🔈'}
+                <span className="hidden lg:inline">
+                  {speakReplies ? ' Voice on' : ' Voice off'}
+                </span>
               </button>
             )}
 
             {isAgent && onOpenAgent && (
               <button
                 onClick={onOpenAgent}
-                className="rounded-lg bg-emerald-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-emerald-700"
+                className="rounded-lg bg-emerald-600 px-2 py-1 text-sm font-medium whitespace-nowrap text-white transition hover:bg-emerald-700 sm:px-3"
               >
-                ← Back to dashboard
+                ←<span className="hidden sm:inline"> Back to dashboard</span>
               </button>
             )}
             {/* Only customers open cases. */}
             {!isAgent && (
               <button
                 onClick={openBlankCaseForm}
-                className="rounded-lg bg-indigo-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-indigo-700"
+                title="Open a case"
+                className="rounded-lg bg-indigo-600 px-2 py-1 text-sm font-medium whitespace-nowrap text-white transition hover:bg-indigo-700 sm:px-3"
               >
-                📝 Open a case
+                📝<span className="hidden sm:inline"> Open a case</span>
               </button>
             )}
-                        {onOpenMyCases && (
+            {onOpenMyCases && (
               <button
                 onClick={onOpenMyCases}
-                className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                title={
+                  unreadReplies > 0
+                    ? `My cases: ${unreadReplies} new ${unreadReplies === 1 ? 'reply' : 'replies'}`
+                    : 'My cases'
+                }
+                className="relative rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
               >
-                📋 My cases
+                📋<span className="hidden sm:inline"> My cases</span>
+                {unreadReplies > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-bold text-white ring-2 ring-white dark:ring-slate-800">
+                    {unreadReplies > 9 ? '9+' : unreadReplies}
+                  </span>
+                )}
               </button>
             )}
             <button
               onClick={toggleTheme}
-              className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
             >
-              {theme === 'dark' ? '☀️ Light' : '🌙 Dark'}
+              {theme === 'dark' ? '☀️' : '🌙'}
+              <span className="hidden lg:inline">
+                {theme === 'dark' ? ' Light' : ' Dark'}
+              </span>
             </button>
             <button
               onClick={onLogout}
-              className="text-sm text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              className="text-sm whitespace-nowrap text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
             >
               Log out
             </button>
@@ -479,6 +561,7 @@ export default function Chat({
                   token={token}
                   conversationId={conversationId}
                   draft={caseDraft.draft}
+                  onOpenMyCases={onOpenMyCases}
                 />
               ))}
 

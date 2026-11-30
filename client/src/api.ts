@@ -1,3 +1,5 @@
+import type { CaseCategory } from './categories';
+
 const API_URL = import.meta.env.VITE_API_URL as string;
 
 export type Conversation = { id: number; title: string; created_at: string };
@@ -12,6 +14,8 @@ export type CaseDraft = {
   title: string;
   description: string;
   severity: 'low' | 'medium' | 'high' | 'urgent';
+  // Filled in by the AI; a blank form starts without one.
+  category?: CaseCategory;
 };
 
 let onUnauthorized: (() => void) | undefined;
@@ -170,6 +174,7 @@ export type AgentCaseSummary = {
   assigned_to: number | null;
   customer_email: string;
   assigned_email: string | null;
+  category: CaseCategory;
 };
 
 export type AgentCaseDetail = {
@@ -199,11 +204,19 @@ export function getMe(token: string) {
 
 export function listAgentCases(
   token: string,
-  filter: { status?: string; severity?: string }
+  filter: {
+    status?: string;
+    severity?: string;
+    category?: string;
+    // 'me' = assigned to me, 'unassigned' = nobody's yet
+    assignee?: string;
+  }
 ) {
   const params = new URLSearchParams();
   if (filter.status) params.set('status', filter.status);
   if (filter.severity) params.set('severity', filter.severity);
+  if (filter.category) params.set('category', filter.category);
+  if (filter.assignee) params.set('assignee', filter.assignee);
   const query = params.toString();
   return request<AgentCaseSummary[]>(
     `/agent/cases${query ? `?${query}` : ''}`,
@@ -219,7 +232,11 @@ export function getAgentCase(token: string, caseId: number) {
 export function updateAgentCase(
   token: string,
   caseId: number,
-  changes: { status?: CaseStatus; assignedTo?: number | null }
+  changes: {
+    status?: CaseStatus;
+    assignedTo?: number | null;
+    category?: CaseCategory;
+  }
 ) {
   return request<AgentCaseDetail>(
     `/agent/cases/${caseId}`,
@@ -256,6 +273,9 @@ export type MyCase = {
   updated_at: string;
   rating: number | null;
   rating_comment: string | null;
+  category: CaseCategory;
+  // Agent messages the customer has not opened yet.
+  unread_replies: number;
 };
 
 export function listMyCases(token: string) {
@@ -431,4 +451,55 @@ export function getInsights(token: string, days: number) {
   // Days are counted in the viewer's own time zone.
   const tz = -new Date().getTimezoneOffset();
   return request<Insights>(`/agent/insights?days=${days}&tz=${tz}`, {}, token);
+}
+
+// ---------- Possible duplicate cases ----------
+
+export type SimilarCase = {
+  id: number;
+  title: string;
+  status: CaseStatus;
+  created_at: string;
+};
+
+// The customer's open cases that look like the one they are about to submit.
+export function findSimilarCases(token: string, title: string, description: string) {
+  return request<SimilarCase[]>(
+    '/cases/similar',
+    { method: 'POST', body: JSON.stringify({ title, description }) },
+    token
+  );
+}
+
+// ---------- Renaming a chat ----------
+
+export function renameConversation(token: string, conversationId: number, title: string) {
+  return request<Conversation[]>(
+    `/conversations/${conversationId}`,
+    { method: 'PATCH', body: JSON.stringify({ title }) },
+    token
+  );
+}
+
+// ---------- Agent skills ----------
+
+export type TeamMember = {
+  id: number;
+  email: string;
+  categories: CaseCategory[];
+  openCases: number;
+};
+
+export type Skills = { mine: CaseCategory[]; team: TeamMember[] };
+
+export function getSkills(token: string) {
+  return request<Skills>('/agent/skills', {}, token);
+}
+
+export function setSkills(token: string, categories: CaseCategory[]) {
+  return request<Skills>(
+    '/agent/skills',
+    { method: 'PUT', body: JSON.stringify({ categories }) },
+    token
+  );
 }

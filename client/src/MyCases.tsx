@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { listMyCases, type MyCase } from './api';
 import CaseConversation from './CaseConversation';
 import CaseRating from './CaseRating';
+import { categoryLabel } from './categories';
 
 type Props = { token: string; onBack: () => void; onLogout: () => void };
 
@@ -121,7 +122,13 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
                 <h2 className="text-sm font-medium text-slate-900 dark:text-slate-100">
                   #{c.id} {c.title}
                 </h2>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                  {c.unread_replies > 0 && (
+                    <span className="rounded-full bg-rose-500 px-2 py-0.5 text-xs font-semibold text-white">
+                      {c.unread_replies} new{' '}
+                      {c.unread_replies === 1 ? 'reply' : 'replies'}
+                    </span>
+                  )}
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-medium ${
                       statusStyle[c.status] ?? ''
@@ -144,7 +151,8 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
               </p>
 
               <p className="mt-3 text-xs text-slate-400">
-                Opened {new Date(c.created_at).toLocaleString()} · Last updated{' '}
+                {categoryLabel(c.category)} · Opened{' '}
+                {new Date(c.created_at).toLocaleString()} · Last updated{' '}
                 {new Date(c.updated_at).toLocaleString()}
               </p>
 
@@ -159,10 +167,24 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
               )}
 
               <button
-                onClick={() => setOpenId(openId === c.id ? null : c.id)}
-                className="mt-3 rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                onClick={() => {
+                  setOpenId(openId === c.id ? null : c.id);
+                  // Opening the messages marks the replies as read.
+                  setCases((prev) =>
+                    prev.map((x) => (x.id === c.id ? { ...x, unread_replies: 0 } : x))
+                  );
+                }}
+                className={`mt-3 rounded-lg px-3 py-1 text-sm font-medium transition ${
+                  c.unread_replies > 0 && openId !== c.id
+                    ? 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-950 dark:text-rose-200'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
+                }`}
               >
-                {openId === c.id ? 'Hide messages' : '💬 Messages'}
+                {openId === c.id
+                  ? 'Hide messages'
+                  : c.unread_replies > 0
+                    ? '💬 Read the new reply'
+                    : '💬 Messages'}
               </button>
 
               {openId === c.id && (

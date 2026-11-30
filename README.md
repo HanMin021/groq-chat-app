@@ -14,6 +14,8 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - When the assistant has no answer, it drafts a support case. The customer checks the details and submits it; the AI never opens a case by itself.
 - "My cases" page with each case's status and a live conversation with the support agent.
 - Thumbs up or down on each answer, and a 1-5 star rating once a case is resolved.
+- A badge on "My cases" when an agent replies, and a warning before submitting a case that looks like one already open.
+- Rename chats, and a phone-friendly layout (the chat list opens as a drawer).
 - Light and dark theme.
 
 ### For support agents
@@ -25,6 +27,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Internal notes that customers can never see.
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
+- Cases have a category (login, audio, routing, reports, upgrades, licences, other). Each agent picks the categories they handle under "My skills", and a new case is assigned to the matching agent with the fewest open cases.
 - Knowledge gaps: customer questions that found no article, with a one-click "Write article".
 - Insights (supervisor dashboard): cases by status, severity and day, average time to first reply, helpful-answer rate and average case rating, for the last 7, 30 or 90 days.
 - Agents start on the dashboard. "Try the assistant" opens the chat in preview mode to check answers; agents cannot open cases (enforced on the server).
@@ -34,7 +37,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 78 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 87 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 

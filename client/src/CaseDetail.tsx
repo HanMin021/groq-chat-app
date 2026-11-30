@@ -13,6 +13,7 @@ import {
 import CaseConversation from './CaseConversation';
 import CaseSummary from './CaseSummary';
 import Stars from './Stars';
+import { CATEGORIES, CATEGORY_LABELS, type CaseCategory } from './categories';
 
 type Props = { token: string; caseId: number; onChanged: () => void };
 
@@ -52,6 +53,7 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
   async function change(changes: {
     status?: CaseStatus;
     assignedTo?: number | null;
+    category?: CaseCategory;
   }) {
     setError('');
     try {
@@ -92,7 +94,7 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
   const c = detail.case;
 
   return (
-    <div className="space-y-6 p-6">
+    <div className="space-y-6 p-4 sm:p-6">
       {error && (
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
           {error}
@@ -137,6 +139,20 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
             <option value="in_progress">In progress</option>
             <option value="resolved">Resolved</option>
             <option value="closed">Closed</option>
+          </select>
+        </label>
+        <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
+          <span className="block">Category</span>
+          <select
+            value={c.category}
+            onChange={(e) => change({ category: e.target.value as CaseCategory })}
+            className={fieldClass}
+          >
+            {CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {CATEGORY_LABELS[cat]}
+              </option>
+            ))}
           </select>
         </label>
         <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
