@@ -59,24 +59,67 @@ export function getMessages(token: string, conversationId: number) {
   );
 }
 
-export function sendMessage(
+// What the server sends while it writes a reply (one JSON object per line).
+export type ChatStreamEvent =
+  | { type: 'start'; conversationId: number }
+  | { type: 'delta'; text: string }
+  | { type: 'reset' }
+  | { type: 'done'; reply: string; caseForm?: CaseDraft }
+  | { type: 'error'; error: string };
+
+// Sends a chat message and calls onEvent for each piece of the reply as it
+// arrives. Resolves when the reply is finished.
+export async function sendMessage(
   token: string,
   message: string,
-  conversationId?: number,
-  voice?: boolean
-) {
-    return request<{
-    conversationId: number;
-    reply: string;
-    caseForm?: CaseDraft;
-  }>(
-    '/chat',
-    {
-      method: 'POST',
-      body: JSON.stringify({ message, conversationId, voice }),
+  conversationId: number | undefined,
+  voice: boolean,
+  onEvent: (event: ChatStreamEvent) => void
+): Promise<void> {
+  const res = await fetch(`${API_URL}/chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
     },
-    token
-  );
+    body: JSON.stringify({ message, conversationId, voice }),
+  });
+
+  // Errors before the reply starts (login, validation, rate limit) are plain JSON.
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) onUnauthorized?.();
+    throw new Error(data.error ?? 'Request failed');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finished = false;
+
+  function handleLine(line: string) {
+    if (!line.trim()) return;
+    const event = JSON.parse(line) as ChatStreamEvent;
+    if (event.type === 'done' || event.type === 'error') finished = true;
+    onEvent(event);
+  }
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let newline = buffer.indexOf('\n');
+    while (newline !== -1) {
+      handleLine(buffer.slice(0, newline));
+      buffer = buffer.slice(newline + 1);
+      newline = buffer.indexOf('\n');
+    }
+  }
+  handleLine(buffer + decoder.decode());
+
+  if (!finished) {
+    throw new Error('The connection was lost before the reply finished. Please try again.');
+  }
 }
 
 export function createCase(

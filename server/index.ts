@@ -40,6 +40,12 @@ import {
 } from './kb.js';
 import { getUserProfile } from './users.js';
 import {
+  encodeEvent,
+  mergeToolCallDeltas,
+  type ChatStreamEvent,
+  type CollectedToolCall,
+} from './streaming.js';
+import {
   loadCaseForAi,
   findArticlesForCase,
   summaryMessages,
@@ -169,6 +175,11 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
   }
   const { message, conversationId, voice } = parsed.data;
 
+  // Sends one streamed event (see streaming.ts) once the reply has started.
+  const send = (event: ChatStreamEvent) => {
+    if (!res.writableEnded) res.write(encodeEvent(event));
+  };
+
   try {
     const userId: number = res.locals.userId;
 
@@ -204,27 +215,64 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
     ];
 
     const tools = [SEARCH_KNOWLEDGE_TOOL, CASE_FORM_TOOL];
-    const model = MODEL;
 
     let caseForm:
       | { title: string; description: string; severity: string }
       | undefined;
 
-    let completion = await groq.chat.completions.create({
-      messages: chatMessages,
-      model,
-      tools,
-    });
+    // From here on the reply is streamed: one line of JSON per event.
+    res.status(200);
+    res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    send({ type: 'start', conversationId: convId });
+
+    // Runs one AI step. Text is sent to the browser as it arrives; tool calls
+    // are collected and returned.
+    async function streamStep(forceForm: boolean) {
+      const stream = await groq.chat.completions.create({
+        messages: chatMessages,
+        model: MODEL,
+        tools,
+        stream: true,
+        ...(forceForm
+          ? {
+              tool_choice: {
+                type: 'function' as const,
+                function: { name: 'open_case_form' },
+              },
+            }
+          : {}),
+      });
+      let content = '';
+      const toolCalls: CollectedToolCall[] = [];
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta;
+        if (!delta) continue;
+        if (delta.content) {
+          content += delta.content;
+          send({ type: 'delta', text: delta.content });
+        }
+        if (delta.tool_calls) mergeToolCallDeltas(toolCalls, delta.tool_calls);
+      }
+      return { content, toolCalls: toolCalls.filter(Boolean) };
+    }
+
+    let step = await streamStep(false);
 
     // The AI may use tools several times (for example search, then show the form).
-        let forceForm = false;
+    let forceForm = false;
     for (let round = 0; round < 4; round++) {
-      const toolCalls = completion.choices[0]?.message?.tool_calls;
-      if (!toolCalls || toolCalls.length === 0) break;
+      const toolCalls = step.toolCalls;
+      if (toolCalls.length === 0) break;
+
+      // Any text before a tool call was only a lead-in; the real answer follows.
+      if (step.content) send({ type: 'reset' });
 
       chatMessages.push({
         role: 'assistant',
-        content: completion.choices[0]?.message?.content ?? '',
+        content: step.content,
         tool_calls: toolCalls,
       });
 
@@ -280,31 +328,29 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
         });
       }
 
-            completion = await groq.chat.completions.create({
-        messages: chatMessages,
-        model,
-        tools,
-        ...(forceForm
-          ? {
-              tool_choice: {
-                type: 'function' as const,
-                function: { name: 'open_case_form' },
-              },
-            }
-          : {}),
-      });
+      step = await streamStep(forceForm);
       forceForm = false;
     }
 
     const reply =
-      completion.choices[0]?.message?.content ||
+      step.content ||
       'Sorry, I could not answer that. Please try again, or use the Open a case button.';
 
     await addMessage(convId, 'assistant', reply);
-    res.json({ conversationId: convId, reply, caseForm });
+    send({ type: 'done', reply, caseForm });
+    res.end();
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: 'Failed to get response from Groq' });
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to get response from Groq' });
+      return;
+    }
+    // The reply had already started: tell the browser in the stream.
+    send({
+      type: 'error',
+      error: 'Sorry, something went wrong while answering. Please try again.',
+    });
+    res.end();
   }
 });
 

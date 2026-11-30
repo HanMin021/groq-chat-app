@@ -8,7 +8,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 
 ### For customers
 - Sign up and log in.
-- Chat with an AI assistant that answers from a searchable knowledge base.
+- Chat with an AI assistant that answers from a searchable knowledge base. Replies appear word by word as they are written.
 - Replies in English, Malay, Mandarin and Cantonese.
 - Voice input and read-aloud replies (Chrome).
 - When the assistant has no answer, it drafts a support case. The customer checks the details and submits it; the AI never opens a case by itself.
@@ -30,7 +30,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 60 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 64 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 
@@ -171,11 +171,10 @@ database/    schema.sql (tables and sample data)
 - The knowledge base and severity levels are sample content, not official Avaya information.
 - Knowledge search is keyword-based.
 - Voice features work in Chrome. Chrome's speech recognition sends audio to Google, so use fictional data only.
-- The whole conversation is sent to the AI on each message, and replies are not streamed.
+- The whole conversation is sent to the AI on each message.
 
 ## Roadmap
 
 - Deployment (a hosted SQL Server database, the API and the website).
 - Replace the sample content with real support content.
-- Streaming replies.
 - Voice testing in all four languages.

@@ -58,6 +58,9 @@ export default function Chat({
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Goes up by one for each reply and each chat switch, so a reply that is
+  // still streaming knows when it is no longer wanted.
+  const streamIdRef = useRef(0);
   const [voiceLang, setVoiceLang] = useState('en-US');
   const voice = useSpeechRecognition(voiceLang, (text) => setInput(text));
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -72,7 +75,10 @@ export default function Chat({
 
   // Scroll to the newest message whenever the chat changes.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    // While a reply streams in, jump instead of gliding so it does not stutter.
+    bottomRef.current?.scrollIntoView({
+      behavior: sending ? 'auto' : 'smooth',
+    });
   }, [messages, sending, caseDraft]);
 
   // Grow the message box to fit its text (also after voice input fills it).
@@ -106,7 +112,14 @@ export default function Chat({
       .catch(() => {});
   }, [token]);
 
+  // Stops showing a reply that is still streaming (used when switching chats).
+  function abandonReply() {
+    streamIdRef.current++;
+    setSending(false);
+  }
+
   async function openConversation(id: number) {
+    abandonReply();
     setError('');
     stopSpeaking();
     setCaseDraft(null);
@@ -119,6 +132,7 @@ export default function Chat({
   }
 
   function newChat() {
+    abandonReply();
     stopSpeaking();
     setMessages([]);
     setCaseDraft(null);
@@ -151,35 +165,71 @@ export default function Chat({
 
     setError('');
     setInput('');
-    setMessages((prev) => [...prev, { role: 'user', content: text }]);
+    // An empty assistant message is added now and filled in as the reply streams.
+    setMessages((prev) => [
+      ...prev,
+      { role: 'user', content: text },
+      { role: 'assistant', content: '' },
+    ]);
     setSending(true);
 
+    // If the customer switches chats mid-reply, the rest of it is ignored.
+    const streamId = ++streamIdRef.current;
+    const isCurrent = () => streamIdRef.current === streamId;
+
+    // Changes the text of the reply being written (always the last message).
+    const updateReply = (change: (current: string) => string) =>
+      setMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (!last || last.role !== 'assistant') return prev;
+        return [...prev.slice(0, -1), { ...last, content: change(last.content) }];
+      });
+
     try {
-      const result = await sendMessage(
-        token,
-        text,
-        conversationId,
-        speakReplies
-      );
-      setConversationId(result.conversationId);
-      if (conversationId === undefined) {
-        listConversations(token)
-          .then(setConversations)
-          .catch(() => {});
-      }
-      setMessages((prev) => [
-        ...prev,
-        { role: 'assistant', content: result.reply },
-      ]);
-      if (speakReplies) speak(result.reply, voiceLang);
-      if (result.caseForm) {
-        setCaseDraft({ draft: result.caseForm, id: Date.now() });
-      }
+      await sendMessage(token, text, conversationId, speakReplies, (event) => {
+        if (!isCurrent()) return;
+        switch (event.type) {
+          case 'start':
+            setConversationId(event.conversationId);
+            if (conversationId === undefined) {
+              listConversations(token)
+                .then(setConversations)
+                .catch(() => {});
+            }
+            break;
+          case 'delta':
+            updateReply((current) => current + event.text);
+            break;
+          case 'reset':
+            updateReply(() => '');
+            break;
+          case 'done':
+            updateReply(() => event.reply);
+            if (speakReplies) speak(event.reply, voiceLang);
+            if (event.caseForm) {
+              setCaseDraft({ draft: event.caseForm, id: Date.now() });
+            }
+            break;
+          case 'error':
+            throw new Error(event.error);
+        }
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong');
+      if (isCurrent()) {
+        setError(err instanceof Error ? err.message : 'Something went wrong');
+        // Drop the reply bubble if nothing had arrived yet.
+        setMessages((prev) => {
+          const last = prev[prev.length - 1];
+          return last?.role === 'assistant' && last.content === ''
+            ? prev.slice(0, -1)
+            : prev;
+        });
+      }
     } finally {
-      setSending(false);
-      inputRef.current?.focus();
+      if (isCurrent()) {
+        setSending(false);
+        inputRef.current?.focus();
+      }
     }
   }
 
@@ -288,7 +338,9 @@ export default function Chat({
               </div>
             )}
 
-            {messages.map((m, i) => (
+            {messages.map((m, i) =>
+              // The reply being written has no text yet: the dots below show instead.
+              m.role === 'assistant' && m.content === '' ? null : (
               <div
                 key={i}
                 className={`flex gap-2.5 ${
@@ -318,7 +370,8 @@ export default function Chat({
                   )}
                 </div>
               </div>
-            ))}
+              )
+            )}
 
             {caseDraft && (
               <CaseForm
@@ -329,7 +382,7 @@ export default function Chat({
               />
             )}
 
-            {sending && (
+            {sending && messages[messages.length - 1]?.content === '' && (
               <div className="flex items-center gap-2.5" aria-live="polite">
                 <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-xs text-white">
                   ✦
