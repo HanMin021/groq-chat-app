@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { listMyCases, type MyCase } from './api';
 import CaseConversation from './CaseConversation';
+import CaseRating from './CaseRating';
 
 type Props = { token: string; onBack: () => void; onLogout: () => void };
 
@@ -146,6 +147,16 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
                 Opened {new Date(c.created_at).toLocaleString()} · Last updated{' '}
                 {new Date(c.updated_at).toLocaleString()}
               </p>
+
+              {(c.status === 'resolved' || c.status === 'closed') && (
+                <CaseRating
+                  token={token}
+                  caseItem={c}
+                  onRated={(data) =>
+                    setCases([...data].sort((a, b) => b.id - a.id))
+                  }
+                />
+              )}
 
               <button
                 onClick={() => setOpenId(openId === c.id ? null : c.id)}

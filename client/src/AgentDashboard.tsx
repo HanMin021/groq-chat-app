@@ -7,6 +7,7 @@ type Props = {
   onTryAssistant: () => void;
   onLogout: () => void;
   onOpenKb: () => void;
+  onOpenInsights: () => void;
 };
 
 const severityStyle: Record<string, string> = {
@@ -34,6 +35,7 @@ export default function AgentDashboard({
   onTryAssistant,
   onLogout,
   onOpenKb,
+  onOpenInsights,
 }: Props) {
   const [cases, setCases] = useState<AgentCaseSummary[]>([]);
   const [status, setStatus] = useState('');
@@ -112,7 +114,13 @@ export default function AgentDashboard({
           Agent dashboard
         </h1>
         <div className="flex items-center gap-4">
-                    <button
+          <button
+            onClick={onOpenInsights}
+            className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+          >
+            📊 Insights
+          </button>
+          <button
             onClick={onOpenKb}
             className="rounded-lg bg-indigo-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-indigo-700"
           >

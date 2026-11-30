@@ -1,7 +1,13 @@
 const API_URL = import.meta.env.VITE_API_URL as string;
 
 export type Conversation = { id: number; title: string; created_at: string };
-export type Message = { role: 'user' | 'assistant'; content: string };
+export type Message = {
+  role: 'user' | 'assistant';
+  content: string;
+  // Saved answers have an id; the customer's thumbs up (1) or down (-1).
+  id?: number;
+  feedback?: 1 | -1 | null;
+};
 export type CaseDraft = {
   title: string;
   description: string;
@@ -64,7 +70,7 @@ export type ChatStreamEvent =
   | { type: 'start'; conversationId: number }
   | { type: 'delta'; text: string }
   | { type: 'reset' }
-  | { type: 'done'; reply: string; caseForm?: CaseDraft }
+  | { type: 'done'; reply: string; messageId: number; caseForm?: CaseDraft }
   | { type: 'error'; error: string };
 
 // Sends a chat message and calls onEvent for each piece of the reply as it
@@ -171,6 +177,9 @@ export type AgentCaseDetail = {
     description: string;
     updated_at: string;
     conversation_id: number | null;
+    rating: number | null;
+    rating_comment: string | null;
+    rated_at: string | null;
   };
   messages: { role: 'user' | 'assistant'; content: string; created_at: string }[];
 };
@@ -245,6 +254,8 @@ export type MyCase = {
   status: CaseStatus;
   created_at: string;
   updated_at: string;
+  rating: number | null;
+  rating_comment: string | null;
 };
 
 export function listMyCases(token: string) {
@@ -351,4 +362,73 @@ export function updateKbArticle(
     { method: 'PATCH', body: JSON.stringify(changes) },
     token
   );
+}
+// ---------- Feedback ----------
+
+// Thumbs up (1) or down (-1) on an assistant answer; null takes it back.
+export function setMessageFeedback(
+  token: string,
+  messageId: number,
+  rating: 1 | -1 | null
+) {
+  return request<{ rating: 1 | -1 | null }>(
+    `/messages/${messageId}/feedback`,
+    { method: 'PUT', body: JSON.stringify({ rating }) },
+    token
+  );
+}
+
+// Rate a resolved case. Returns the customer's updated case list.
+export function rateCase(
+  token: string,
+  caseId: number,
+  rating: number,
+  comment: string
+) {
+  return request<MyCase[]>(
+    `/cases/${caseId}/rating`,
+    { method: 'POST', body: JSON.stringify({ rating, comment }) },
+    token
+  );
+}
+
+// ---------- Knowledge gaps (agents) ----------
+
+export type KnowledgeGap = {
+  id: number;
+  question: string;
+  search_query: string;
+  created_at: string;
+};
+
+export function listKnowledgeGaps(token: string) {
+  return request<KnowledgeGap[]>('/agent/kb/gaps', {}, token);
+}
+
+export function resolveKnowledgeGap(token: string, gapId: number) {
+  return request<KnowledgeGap[]>(
+    `/agent/kb/gaps/${gapId}/resolve`,
+    { method: 'POST' },
+    token
+  );
+}
+
+// ---------- Insights: supervisor dashboard (agents) ----------
+
+export type Insights = {
+  days: number;
+  totalCases: number;
+  byStatus: Partial<Record<CaseStatus, number>>;
+  bySeverity: Partial<Record<CaseSeverity, number>>;
+  perDay: { day: string; count: number }[];
+  firstReply: { averageSeconds: number | null; replied: number; waiting: number };
+  answerFeedback: { up: number; down: number };
+  caseRatings: { average: number | null; count: number };
+  openKnowledgeGaps: number;
+};
+
+export function getInsights(token: string, days: number) {
+  // Days are counted in the viewer's own time zone.
+  const tz = -new Date().getTimezoneOffset();
+  return request<Insights>(`/agent/insights?days=${days}&tz=${tz}`, {}, token);
 }

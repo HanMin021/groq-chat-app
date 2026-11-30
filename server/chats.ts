@@ -34,12 +34,22 @@ export async function conversationBelongsToUser(
   return result.recordset.length > 0;
 }
 
-export async function getMessages(conversationId: number): Promise<ChatMessage[]> {
+// A message as shown on the chat screen, with the customer's thumbs up (1)
+// or down (-1) on assistant answers.
+export type StoredMessage = ChatMessage & { id: number; feedback: 1 | -1 | null };
+
+export async function getMessages(conversationId: number): Promise<StoredMessage[]> {
   const pool = await getPool();
   const result = await pool
     .request()
     .input('id', sql.Int, conversationId)
-    .query('SELECT role, content FROM messages WHERE conversation_id = @id ORDER BY id');
+    .query(
+      `SELECT m.id, m.role, m.content, f.rating AS feedback
+       FROM messages m
+       LEFT JOIN message_feedback f ON f.message_id = m.id
+       WHERE m.conversation_id = @id
+       ORDER BY m.id`
+    );
   return result.recordset;
 }
 
@@ -92,16 +102,19 @@ export async function addMessage(
   conversationId: number,
   role: 'user' | 'assistant',
   content: string
-): Promise<void> {
+): Promise<number> {
   const pool = await getPool();
-  await pool
+  const result = await pool
     .request()
     .input('conversationId', sql.Int, conversationId)
     .input('role', sql.NVarChar(20), role)
     .input('content', sql.NVarChar(sql.MAX), content)
     .query(
-      'INSERT INTO messages (conversation_id, role, content) VALUES (@conversationId, @role, @content)'
+      `INSERT INTO messages (conversation_id, role, content)
+       OUTPUT INSERTED.id
+       VALUES (@conversationId, @role, @content)`
     );
+  return result.recordset[0].id;
 }
 
 

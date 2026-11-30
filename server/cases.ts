@@ -36,12 +36,32 @@ export async function listCasesForUser(userId: number) {
     .request()
     .input('userId', sql.Int, userId)
     .query(
-            `SELECT id, title, description, severity, status, created_at, updated_at
+            `SELECT id, title, description, severity, status, created_at, updated_at,
+              rating, rating_comment
        FROM cases
        WHERE user_id = @userId
        ORDER BY id DESC`
     );
   return result.recordset;
+}
+
+// Why the AI shows the case form. Only used to spot knowledge gaps.
+export const CASE_FORM_REASONS = [
+  'not_in_knowledge_base',
+  'customer_request',
+  'urgent',
+  'not_solved',
+];
+
+// Reads the reason from the AI's case form arguments, or null if it is
+// missing or not one of the known reasons.
+export function caseFormReason(rawArguments: string): string | null {
+  try {
+    const reason = JSON.parse(rawArguments).reason;
+    return CASE_FORM_REASONS.includes(reason) ? reason : null;
+  } catch {
+    return null;
+  }
 }
 
 export const CASE_FORM_TOOL = {
@@ -68,8 +88,14 @@ export const CASE_FORM_TOOL = {
           description:
             'urgent = Severity 1, high = Severity 2, medium = Severity 3, low = Severity 4.',
         },
+        reason: {
+          type: 'string',
+          enum: CASE_FORM_REASONS,
+          description:
+            'Why the form is shown. not_in_knowledge_base = no article you found actually answers the question (even if the search returned some articles). customer_request = the customer asked for a case or a human. urgent = outage, angry customer, legal or safety. not_solved = the article steps did not fix the problem.',
+        },
       },
-      required: ['title', 'description', 'severity'],
+      required: ['title', 'description', 'severity', 'reason'],
     },
   },
 };
@@ -147,6 +173,7 @@ export async function getCaseDetail(caseId: number) {
     .query(
       `SELECT c.id, c.title, c.description, c.severity, c.status,
               c.created_at, c.updated_at, c.conversation_id, c.assigned_to,
+              c.rating, c.rating_comment, c.rated_at,
               u.email AS customer_email, a.email AS assigned_email
        FROM cases c
        JOIN users u ON u.id = c.user_id

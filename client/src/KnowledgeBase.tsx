@@ -1,9 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   addKbArticle,
   listKbArticles,
+  listKnowledgeGaps,
+  resolveKnowledgeGap,
   updateKbArticle,
   type KbArticle,
+  type KnowledgeGap,
 } from './api';
 
 type Props = { token: string; onBack: () => void; onLogout: () => void };
@@ -24,12 +27,20 @@ export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
   const [content, setContent] = useState('');
   const [keywords, setKeywords] = useState('');
   const [saving, setSaving] = useState(false);
+  // Customer questions that found no article.
+  const [gaps, setGaps] = useState<KnowledgeGap[]>([]);
+  const [showGaps, setShowGaps] = useState(true);
+  // The gap a new article is being written for; it is closed when saved.
+  const [fromGapId, setFromGapId] = useState<number | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let cancelled = false;
-    listKbArticles(token)
-      .then((data) => {
-        if (!cancelled) setArticles(data);
+    Promise.all([listKbArticles(token), listKnowledgeGaps(token)])
+      .then(([articleData, gapData]) => {
+        if (cancelled) return;
+        setArticles(articleData);
+        setGaps(gapData);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -51,10 +62,32 @@ export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
     setContent('');
     setKeywords('');
     setError('');
+    setFromGapId(null);
     setEditing('new');
   }
 
+  // A new article for a question that found no answer, filled in from it.
+  function startFromGap(g: KnowledgeGap) {
+    setTitle(g.question.slice(0, 200));
+    setContent('');
+    setKeywords(g.search_query);
+    setError('');
+    setFromGapId(g.id);
+    setEditing('new');
+    mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function dismissGap(id: number) {
+    setError('');
+    try {
+      setGaps(await resolveKnowledgeGap(token, id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update the list');
+    }
+  }
+
   function startEdit(a: KbArticle) {
+    setFromGapId(null);
     setTitle(a.title);
     setContent(a.content);
     setKeywords(a.keywords);
@@ -75,6 +108,11 @@ export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
           : await updateKbArticle(token, editing, data)
       );
       setEditing(null);
+      // The question this article answers comes off the gaps list.
+      if (fromGapId !== null) {
+        setGaps(await resolveKnowledgeGap(token, fromGapId));
+        setFromGapId(null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save article');
     } finally {
@@ -171,7 +209,7 @@ export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
         </div>
       </header>
 
-      <main className="flex-1 overflow-y-auto px-4 py-6">
+      <main ref={mainRef} className="flex-1 overflow-y-auto px-4 py-6">
         <div className="mx-auto max-w-3xl space-y-4">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -192,7 +230,71 @@ export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
             </p>
           )}
 
+          {editing === 'new' && fromGapId !== null && (
+            <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:bg-violet-950/40 dark:text-violet-200">
+              Writing an article for a customer question. The title is the
+              question as the customer asked it. Reword it, and the question
+              will leave the list when you save.
+            </p>
+          )}
           {editing === 'new' && renderForm()}
+
+          {gaps.length > 0 && (
+            <section className="rounded-xl border border-violet-200 bg-white dark:border-violet-500/30 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowGaps(!showGaps)}
+                className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                aria-expanded={showGaps}
+              >
+                <span>
+                  <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Knowledge gaps
+                  </span>{' '}
+                  <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs font-medium text-violet-700 dark:bg-violet-900/50 dark:text-violet-200">
+                    {gaps.length}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                    Customer questions that found no article. Write an article
+                    so the assistant can answer them next time.
+                  </span>
+                </span>
+                <span className="text-slate-400">{showGaps ? '▲' : '▼'}</span>
+              </button>
+              {showGaps && (
+                <ul className="max-h-96 divide-y divide-slate-100 overflow-y-auto border-t border-slate-100 dark:divide-slate-700 dark:border-slate-700">
+                  {gaps.map((g) => (
+                    <li key={g.id} className="flex items-start justify-between gap-3 px-4 py-3">
+                      <div className="min-w-0">
+                        <p className="whitespace-pre-wrap break-words text-sm text-slate-800 dark:text-slate-200">
+                          {g.question}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          {new Date(g.created_at).toLocaleString()}
+                          {g.search_query && <> · searched for “{g.search_query}”</>}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 gap-2">
+                        <button
+                          onClick={() => startFromGap(g)}
+                          className="rounded-lg bg-violet-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-violet-700"
+                        >
+                          Write article
+                        </button>
+                        <button
+                          onClick={() => dismissGap(g.id)}
+                          title="Remove from the list without writing an article"
+                          className={smallButton}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           {loading && (
             <p className="text-sm text-slate-400">Loading articles...</p>

@@ -95,7 +95,40 @@ CREATE TABLE dbo.kb_articles (
 );
 GO
 
+/* ---------- customer rating when a case is resolved (added later) ---------- */
+IF COL_LENGTH(N'dbo.cases', N'rating') IS NULL
+  ALTER TABLE dbo.cases ADD
+    rating         TINYINT NULL CONSTRAINT CK_cases_rating CHECK (rating BETWEEN 1 AND 5),
+    rating_comment NVARCHAR(1000) NULL,
+    rated_at       DATETIME2 NULL;
+GO
+
+/* ---------- thumbs up / down on an assistant answer (one per answer) ---------- */
+IF OBJECT_ID(N'dbo.message_feedback', N'U') IS NULL
+CREATE TABLE dbo.message_feedback (
+  message_id INT NOT NULL PRIMARY KEY REFERENCES dbo.messages(id) ON DELETE CASCADE,
+  rating     SMALLINT NOT NULL CHECK (rating IN (-1, 1)),
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+
+/* ---------- knowledge gaps: customer questions that found no article ---------- */
+IF OBJECT_ID(N'dbo.knowledge_gaps', N'U') IS NULL
+CREATE TABLE dbo.knowledge_gaps (
+  id              INT IDENTITY(1,1) PRIMARY KEY,
+  conversation_id INT NULL REFERENCES dbo.conversations(id),
+  question        NVARCHAR(1000) NOT NULL,
+  search_query    NVARCHAR(500) NOT NULL DEFAULT '',
+  created_at      DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  resolved_at     DATETIME2 NULL
+);
+GO
+
 /* ---------- indexes (speed only, they do not change behaviour) ---------- */
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_knowledge_gaps_open' AND object_id = OBJECT_ID(N'dbo.knowledge_gaps'))
+  CREATE INDEX IX_knowledge_gaps_open ON dbo.knowledge_gaps (resolved_at, id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_cases_created' AND object_id = OBJECT_ID(N'dbo.cases'))
+  CREATE INDEX IX_cases_created ON dbo.cases (created_at);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_conversations_user' AND object_id = OBJECT_ID(N'dbo.conversations'))
   CREATE INDEX IX_conversations_user ON dbo.conversations (user_id, id);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_messages_conversation' AND object_id = OBJECT_ID(N'dbo.messages'))

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseNewCase } from './cases.js';
+import { caseFormReason, parseNewCase } from './cases.js';
 import { scoreArticle, searchTerms, stem, words } from './kb.js';
 
 describe('parseNewCase (the case draft the AI sends back)', () => {
@@ -139,5 +139,19 @@ describe('searchTerms with word endings', () => {
   it('lets a plural question find a singular article', () => {
     const article = { title: 'Headset checks', keywords: '', content: '' };
     expect(scoreArticle(searchTerms('my headsets'), article)).toBeGreaterThan(0);
+  });
+});
+describe('caseFormReason (spotting knowledge gaps from the case form)', () => {
+  it('reads a known reason', () => {
+    expect(caseFormReason('{"reason":"not_in_knowledge_base"}')).toBe(
+      'not_in_knowledge_base'
+    );
+    expect(caseFormReason('{"reason":"customer_request"}')).toBe('customer_request');
+  });
+
+  it('ignores a missing, unknown or broken reason', () => {
+    expect(caseFormReason('{"title":"x"}')).toBeNull();
+    expect(caseFormReason('{"reason":"something_else"}')).toBeNull();
+    expect(caseFormReason('not json')).toBeNull();
   });
 });

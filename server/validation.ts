@@ -143,3 +143,35 @@ export const kbUpdateSchema = z
 export function validationMessage(error: z.ZodError): string {
   return error.issues[0]?.message ?? 'Invalid request.';
 }
+
+// ---------- Feedback ----------
+
+// Thumbs up (1), thumbs down (-1), or null to take the vote back.
+export const messageFeedbackSchema = z.object({
+  rating: z.union([z.literal(1), z.literal(-1), z.null()]),
+});
+
+// A customer's rating of a resolved case: 1 to 5 stars and an optional comment.
+export const caseRatingSchema = z.object({
+  rating: z
+    .number()
+    .int('Please choose 1 to 5 stars.')
+    .min(1, 'Please choose 1 to 5 stars.')
+    .max(5, 'Please choose 1 to 5 stars.'),
+  comment: z
+    .string()
+    .trim()
+    .max(1000, 'A comment can be up to 1000 characters.')
+    .optional(),
+});
+
+// ---------- Insights (supervisor dashboard) ----------
+
+export const insightsQuerySchema = z.object({
+  days: z.coerce
+    .number()
+    .refine((d) => d === 7 || d === 30 || d === 90, 'days must be 7, 30 or 90')
+    .default(30),
+  // The viewer's time zone, in minutes ahead of UTC (Malaysia is 480).
+  tz: z.coerce.number().int().min(-840).max(840).default(0),
+});

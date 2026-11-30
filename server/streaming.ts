@@ -43,6 +43,8 @@ export type ChatStreamEvent =
   | {
       type: 'done';
       reply: string;
+      // The saved answer's id, so the customer can give it a thumbs up or down.
+      messageId: number;
       caseForm?: { title: string; description: string; severity: string };
     }
   | { type: 'error'; error: string };

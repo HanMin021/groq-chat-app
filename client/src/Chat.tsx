@@ -11,6 +11,7 @@ import {
   getMessages,
   listConversations,
   sendMessage,
+  setMessageFeedback,
   type CaseDraft,
   type Conversation,
   type Message,
@@ -150,6 +151,23 @@ export default function Chat({
     }
   }
 
+  // Saves a thumbs up / down straight away on screen, and puts it back if the
+  // server refuses.
+  async function handleFeedback(messageId: number, rating: 1 | -1 | null) {
+    const setFeedback = (value: 1 | -1 | null | undefined) =>
+      setMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, feedback: value } : m))
+      );
+    const before = messages.find((m) => m.id === messageId)?.feedback;
+    setFeedback(rating);
+    try {
+      await setMessageFeedback(token, messageId, rating);
+    } catch (err) {
+      setFeedback(before);
+      setError(err instanceof Error ? err.message : 'Could not save feedback');
+    }
+  }
+
   function openBlankCaseForm() {
     stopSpeaking();
     setCaseDraft({
@@ -204,7 +222,15 @@ export default function Chat({
             updateReply(() => '');
             break;
           case 'done':
-            updateReply(() => event.reply);
+            // The final text, plus the saved answer's id so it can be rated.
+            setMessages((prev) => {
+              const last = prev[prev.length - 1];
+              if (!last || last.role !== 'assistant') return prev;
+              return [
+                ...prev.slice(0, -1),
+                { ...last, content: event.reply, id: event.messageId, feedback: null },
+              ];
+            });
             if (speakReplies) speak(event.reply, voiceLang);
             if (event.caseForm) {
               setCaseDraft({ draft: event.caseForm, id: Date.now() });
@@ -364,7 +390,12 @@ export default function Chat({
                   </div>
                 )}
                 <div
-                  className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 ${
+                  className={`flex max-w-[80%] min-w-0 flex-col gap-1 ${
+                    m.role === 'user' ? 'items-end' : 'items-start'
+                  }`}
+                >
+                <div
+                  className={`max-w-full whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 ${
                     m.role === 'user'
                       ? 'rounded-br-md bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20'
                       : 'rounded-tl-md border border-slate-200/70 bg-white text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
@@ -379,6 +410,51 @@ export default function Chat({
                   ) : (
                     m.content
                   )}
+                </div>
+
+                {/* Thumbs up / down on saved answers (customers only). */}
+                {m.role === 'assistant' && m.id !== undefined && !isAgent && (
+                  <div className="flex items-center gap-1 pl-1">
+                    {([1, -1] as const).map((rating) => {
+                      const chosen = m.feedback === rating;
+                      return (
+                        <button
+                          key={rating}
+                          type="button"
+                          onClick={() => handleFeedback(m.id!, chosen ? null : rating)}
+                          aria-pressed={chosen}
+                          aria-label={rating === 1 ? 'Helpful answer' : 'Not helpful'}
+                          title={rating === 1 ? 'Helpful' : 'Not helpful'}
+                          className={`rounded-md px-1.5 py-0.5 text-sm transition ${
+                            chosen
+                              ? rating === 1
+                                ? 'bg-emerald-100 dark:bg-emerald-950'
+                                : 'bg-rose-100 dark:bg-rose-950'
+                              : 'opacity-50 grayscale hover:bg-slate-100 hover:opacity-100 hover:grayscale-0 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {rating === 1 ? '👍' : '👎'}
+                        </button>
+                      );
+                    })}
+                    {m.feedback === 1 && (
+                      <span className="text-xs text-slate-400">Thanks for the feedback!</span>
+                    )}
+                    {m.feedback === -1 && (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        Sorry that didn’t help.{' '}
+                        <button
+                          type="button"
+                          onClick={openBlankCaseForm}
+                          className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                        >
+                          Open a case
+                        </button>{' '}
+                        and an agent will take a look.
+                      </span>
+                    )}
+                  </div>
+                )}
                 </div>
               </div>
               )

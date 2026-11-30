@@ -139,3 +139,13 @@
     animation: none;
   }
 }
+
+/* ---------- Charts (Insights page) ---------- */
+/* One series colour, stepped separately for light and dark. */
+.viz {
+  --series-1: #257de0;
+}
+
+.dark .viz {
+  --series-1: #338ced;
+}

@@ -13,6 +13,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Voice input and read-aloud replies (Chrome).
 - When the assistant has no answer, it drafts a support case. The customer checks the details and submits it; the AI never opens a case by itself.
 - "My cases" page with each case's status and a live conversation with the support agent.
+- Thumbs up or down on each answer, and a 1-5 star rating once a case is resolved.
 - Light and dark theme.
 
 ### For support agents
@@ -24,6 +25,8 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Internal notes that customers can never see.
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
+- Knowledge gaps: customer questions that found no article, with a one-click "Write article".
+- Insights (supervisor dashboard): cases by status, severity and day, average time to first reply, helpful-answer rate and average case rating, for the last 7, 30 or 90 days.
 - Agents start on the dashboard. "Try the assistant" opens the chat in preview mode to check answers; agents cannot open cases (enforced on the server).
 
 ### Security and quality
@@ -31,7 +34,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 69 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 78 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 
@@ -89,7 +92,7 @@ ALTER ROLE db_datareader ADD MEMBER groq_app;
 ALTER ROLE db_datawriter ADD MEMBER groq_app;
 ```
 
-Next, open `database/schema.sql`, select the `GroqApp` database in the toolbar, and run it. It creates all tables and 10 sample knowledge base articles.
+Next, open `database/schema.sql`, select the `GroqApp` database in the toolbar, and run it. It creates all tables and 10 sample knowledge base articles. If you set up the database earlier, run `schema.sql` again after pulling new changes: it only adds what is missing and keeps your data.
 
 ### 3. Start the API
 

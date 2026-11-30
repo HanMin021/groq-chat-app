@@ -4,6 +4,7 @@ import Chat from './Chat';
 import AgentDashboard from './AgentDashboard';
 import KnowledgeBase from './KnowledgeBase';
 import MyCases from './MyCases';
+import Insights from './Insights';
 import { getMe, setUnauthorizedHandler } from './api';
 import { useTheme } from './useTheme';
 
@@ -20,9 +21,9 @@ export default function App() {
   // null until the server has said who is logged in.
   const [role, setRole] = useState<'customer' | 'agent' | null>(null);
   const isAgent = role === 'agent';
-  const [view, setView] = useState<'chat' | 'agent' | 'mycases' | 'kb'>(
-    'chat'
-  );
+  const [view, setView] = useState<
+    'chat' | 'agent' | 'mycases' | 'kb' | 'insights'
+  >('chat');
 
   // Ask the server whether the logged-in user is an agent. Agents start on
   // their dashboard; customers start on the chat.
@@ -77,7 +78,9 @@ export default function App() {
 
   // Agent screens are only for agents, and "My cases" only for customers.
   let shown = view;
-  if ((view === 'agent' || view === 'kb') && !isAgent) shown = 'chat';
+  if ((view === 'agent' || view === 'kb' || view === 'insights') && !isAgent) {
+    shown = 'chat';
+  }
   if (view === 'mycases' && isAgent) shown = 'agent';
 
   // The chat stays mounted (just hidden) while another screen is shown,
@@ -98,6 +101,16 @@ export default function App() {
         <AgentDashboard
           token={token}
           onTryAssistant={() => setView('chat')}
+          onLogout={handleLogout}
+          onOpenKb={() => setView('kb')}
+          onOpenInsights={() => setView('insights')}
+        />
+      )}
+
+      {shown === 'insights' && (
+        <Insights
+          token={token}
+          onBack={() => setView('agent')}
           onLogout={handleLogout}
           onOpenKb={() => setView('kb')}
         />

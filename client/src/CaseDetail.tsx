@@ -12,6 +12,7 @@ import {
 } from './api';
 import CaseConversation from './CaseConversation';
 import CaseSummary from './CaseSummary';
+import Stars from './Stars';
 
 type Props = { token: string; caseId: number; onChanged: () => void };
 
@@ -107,6 +108,20 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
           {new Date(c.created_at).toLocaleString()}
         </p>
       </div>
+
+      {c.rating !== null && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm dark:border-amber-500/30 dark:bg-amber-950/30">
+          <span className="font-medium text-slate-800 dark:text-slate-100">
+            Customer rating:
+          </span>{' '}
+          <Stars value={c.rating} />
+          {c.rating_comment && (
+            <p className="mt-1 whitespace-pre-wrap text-slate-600 dark:text-slate-300">
+              “{c.rating_comment}”
+            </p>
+          )}
+        </div>
+      )}
 
       <CaseSummary key={c.id} token={token} caseId={c.id} />
 

@@ -28,6 +28,7 @@ import {
   listCasesForUser,
   createCase,
   parseNewCase,
+  caseFormReason,
   CASE_FORM_TOOL,
   CASE_STATUSES,
   listAllCases,
@@ -46,6 +47,14 @@ import {
   updateArticle,
 } from './kb.js';
 import { getUserProfile } from './users.js';
+import {
+  setMessageFeedback,
+  rateCase,
+  recordKnowledgeGap,
+  listOpenKnowledgeGaps,
+  resolveKnowledgeGap,
+} from './feedback.js';
+import { getInsights } from './insights.js';
 import {
   encodeEvent,
   mergeToolCallDeltas,
@@ -73,6 +82,9 @@ import {
   caseMessageSchema,
   kbArticleSchema,
   kbUpdateSchema,
+  messageFeedbackSchema,
+  caseRatingSchema,
+  insightsQuerySchema,
   validationMessage,
 } from './validation.js';
 
@@ -275,6 +287,19 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
 
     // The AI may use tools several times (for example search, then show the form).
     let forceForm = false;
+
+    // Puts the customer's question on the knowledge gaps list, at most once
+    // per message. Agents trying the assistant are not counted.
+    let gapRecorded = false;
+    let lastSearch = '';
+    async function noteKnowledgeGap() {
+      if (gapRecorded) return;
+      gapRecorded = true;
+      const profile = await getUserProfile(userId);
+      if (profile?.role !== 'agent') {
+        await recordKnowledgeGap(convId, message, lastSearch);
+      }
+    }
     for (let round = 0; round < 4; round++) {
       const toolCalls = step.toolCalls;
       if (toolCalls.length === 0) break;
@@ -298,9 +323,12 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
           } catch {
             query = '';
           }
+          lastSearch = query;
           const articles = await searchKnowledge(query);
-                    // Nothing matched: the next AI step must show the case form.
+          // Nothing matched: the next AI step must show the case form, and
+          // the question is a knowledge gap.
           if (articles.length === 0 && !caseForm) forceForm = true;
+          if (articles.length === 0) await noteKnowledgeGap();
           result =
             articles.length > 0
               ? {
@@ -316,6 +344,11 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
                 };
         } else if (call.function.name === 'open_case_form') {
           const draft = parseNewCase(call.function.arguments, convId);
+          // The keyword search can return loosely related articles; the AI
+          // says when none of them actually covered the question.
+          if (caseFormReason(call.function.arguments) === 'not_in_knowledge_base') {
+            await noteKnowledgeGap();
+          }
           if (draft) {
             caseForm = {
               title: draft.title,
@@ -348,8 +381,8 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
       step.content ||
       'Sorry, I could not answer that. Please try again, or use the Open a case button.';
 
-    await addMessage(convId, 'assistant', reply);
-    send({ type: 'done', reply, caseForm });
+    const messageId = await addMessage(convId, 'assistant', reply);
+    send({ type: 'done', reply, messageId, caseForm });
     res.end();
   } catch (err) {
     console.error(err);
@@ -464,6 +497,89 @@ app.post('/cases', requireAuth, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create case' });
+  }
+});
+
+// ---------- Customer: feedback ----------
+
+const feedbackLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many requests. Please wait a moment.' },
+});
+
+// Thumbs up or down on one of the assistant's answers (null takes it back).
+app.put(
+  '/messages/:id/feedback',
+  requireAuth,
+  feedbackLimiter,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Message not found' });
+      return;
+    }
+    const parsed = messageFeedbackSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: validationMessage(parsed.error) });
+      return;
+    }
+    try {
+      const saved = await setMessageFeedback(
+        idResult.data,
+        res.locals.userId,
+        parsed.data.rating
+      );
+      if (!saved) {
+        res.status(404).json({ error: 'Message not found' });
+        return;
+      }
+      res.json({ rating: parsed.data.rating });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to save feedback' });
+    }
+  }
+);
+
+// The customer rates their own case once it is resolved or closed.
+app.post('/cases/:id/rating', requireAuth, feedbackLimiter, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  const parsed = caseRatingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    const result = await rateCase(
+      idResult.data,
+      res.locals.userId,
+      parsed.data.rating,
+      parsed.data.comment
+    );
+    if (result === 'not_found') {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    if (result === 'not_finished') {
+      res.status(409).json({ error: 'You can rate a case once it is resolved.' });
+      return;
+    }
+    if (result === 'already_rated') {
+      res.status(409).json({ error: 'You have already rated this case. Thank you!' });
+      return;
+    }
+    res.status(201).json(await listCasesForUser(res.locals.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to save rating' });
   }
 });
 
@@ -718,6 +834,56 @@ app.patch('/agent/kb/:id', requireAuth, requireAgent, async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to update article' });
+  }
+});
+
+// ---------- Agent: knowledge gaps (questions that found no article) ----------
+
+app.get('/agent/kb/gaps', requireAuth, requireAgent, async (_req, res) => {
+  try {
+    res.json(await listOpenKnowledgeGaps());
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load knowledge gaps' });
+  }
+});
+
+app.post(
+  '/agent/kb/gaps/:id/resolve',
+  requireAuth,
+  requireAgent,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Gap not found' });
+      return;
+    }
+    try {
+      if (!(await resolveKnowledgeGap(idResult.data))) {
+        res.status(404).json({ error: 'Gap not found' });
+        return;
+      }
+      res.json(await listOpenKnowledgeGaps());
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to update knowledge gap' });
+    }
+  }
+);
+
+// ---------- Agent: supervisor dashboard ----------
+
+app.get('/agent/insights', requireAuth, requireAgent, async (req, res) => {
+  const parsed = insightsQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    res.json(await getInsights(parsed.data.days, parsed.data.tz));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load insights' });
   }
 });
 
