@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { createCase, type CaseDraft } from './api';
 
 type Props = {
@@ -16,6 +16,21 @@ export default function CaseForm({ token, conversationId, draft }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [caseNumber, setCaseNumber] = useState<number | null>(null);
+
+  
+  // Ask the browser to confirm before the page is refreshed or closed
+  // while text has been entered and the case is not submitted yet.
+  const hasUnsentText =
+    caseNumber === null && (title.trim() !== '' || description.trim() !== '');
+
+  useEffect(() => {
+    if (!hasUnsentText) return;
+    function warn(e: BeforeUnloadEvent) {
+      e.preventDefault();
+    }
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsentText]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -57,6 +72,12 @@ export default function CaseForm({ token, conversationId, draft }: Props) {
       <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
         Support case
       </h2>
+
+      
+      <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+        Not submitted yet. Check the details, then press “Submit case” so a
+        support agent can see it.
+      </p>
 
       <label className="block space-y-1 text-sm text-slate-600 dark:text-slate-300">
         Title

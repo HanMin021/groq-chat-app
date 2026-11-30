@@ -55,44 +55,48 @@ export default function App() {
     return <AuthForm onAuthenticated={handleAuthenticated} />;
   }
 
-  if (view === 'agent' && isAgent) {
-    return (
-      <AgentDashboard
-        token={token}
-        onBack={() => setView('chat')}
-        onLogout={handleLogout}
-        onOpenKb={() => setView('kb')}
-      />
-    );
-  }
+    // Agent screens are only for agents; anyone else stays on the chat.
+  const shown =
+    (view === 'agent' || view === 'kb') && !isAgent ? 'chat' : view;
 
-  if (view === 'kb' && isAgent) {
-    return (
-      <KnowledgeBase
-        token={token}
-        onBack={() => setView('agent')}
-        onLogout={handleLogout}
-      />
-    );
-  }
-
-  if (view === 'mycases') {
-    return (
-      <MyCases
-        token={token}
-        onBack={() => setView('chat')}
-        onLogout={handleLogout}
-      />
-    );
-  }
-
+  // The chat stays mounted (just hidden) while another screen is shown,
+  // so its messages and any unsent case form are not lost.
   return (
-    <Chat
-      token={token}
-      onLogout={handleLogout}
-      isAgent={isAgent}
-      onOpenAgent={() => setView('agent')}
-      onOpenMyCases={() => setView('mycases')}
-    />
+    <>
+      <div className={shown === 'chat' ? undefined : 'hidden'}>
+        <Chat
+          token={token}
+          onLogout={handleLogout}
+          isAgent={isAgent}
+          onOpenAgent={() => setView('agent')}
+          onOpenMyCases={() => setView('mycases')}
+        />
+      </div>
+
+      {shown === 'agent' && (
+        <AgentDashboard
+          token={token}
+          onBack={() => setView('chat')}
+          onLogout={handleLogout}
+          onOpenKb={() => setView('kb')}
+        />
+      )}
+
+      {shown === 'kb' && (
+        <KnowledgeBase
+          token={token}
+          onBack={() => setView('agent')}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {shown === 'mycases' && (
+        <MyCases
+          token={token}
+          onBack={() => setView('chat')}
+          onLogout={handleLogout}
+        />
+      )}
+    </>
   );
 }
