@@ -118,7 +118,8 @@ export default function CaseConversation({
     }
   }
 
-  const cannotReply = viewer === 'customer' && closed;
+  // Nobody can send messages on a closed case.
+  const cannotReply = closed === true;
 
   return (
     <div className="space-y-3">
@@ -172,7 +173,9 @@ export default function CaseConversation({
 
       {cannotReply ? (
         <p className="text-sm text-slate-500 dark:text-slate-400">
-          This case is closed. Open a new case if you need more help.
+          {viewer === 'customer'
+            ? 'This case is closed. Open a new case if you need more help.'
+            : 'This case is closed. Change its status to Open or In progress to reply.'}
         </p>
       ) : (
         <form onSubmit={handleSend} className="space-y-2">

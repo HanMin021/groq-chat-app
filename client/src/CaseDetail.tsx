@@ -190,6 +190,7 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
           token={token}
           caseId={c.id}
           viewer="agent"
+          closed={c.status === 'closed'}
         />
       </section>
 

@@ -147,7 +147,8 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
 });
 
-app.get('/db-health', async (_req, res) => {
+// Shows the database and login names, so only agents may see it.
+app.get('/db-health', requireAuth, requireAgent, async (_req, res) => {
   try {
     const pool = await getPool();
     const result = await pool
@@ -774,8 +775,17 @@ app.post(
       return;
     }
     try {
-      if (!(await getCaseOwnerAndStatus(idResult.data))) {
+      const info = await getCaseOwnerAndStatus(idResult.data);
+      if (!info) {
         res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      // Same rule as for customers: a closed case takes no new messages.
+      if (info.status === 'closed') {
+        res.status(409).json({
+          error:
+            'This case is closed. Change its status to Open or In progress before replying.',
+        });
         return;
       }
       await addCaseMessage(
@@ -784,7 +794,7 @@ app.post(
         'agent',
         parsed.data.body
       );
-      res.status(201).json(forCustomer(await listCaseMessages(idResult.data)));
+      res.status(201).json(await listCaseMessages(idResult.data));
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to send message' });
