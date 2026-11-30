@@ -11,6 +11,7 @@ import {
   type CaseStatus,
 } from './api';
 import CaseConversation from './CaseConversation';
+import CaseSummary from './CaseSummary';
 
 type Props = { token: string; caseId: number; onChanged: () => void };
 
@@ -106,6 +107,8 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
           {new Date(c.created_at).toLocaleString()}
         </p>
       </div>
+
+      <CaseSummary key={c.id} token={token} caseId={c.id} />
 
       <div className="flex flex-wrap gap-4">
         <label className="space-y-1 text-sm text-slate-600 dark:text-slate-300">

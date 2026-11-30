@@ -40,6 +40,12 @@ import {
 } from './kb.js';
 import { getUserProfile } from './users.js';
 import {
+  loadCaseForAi,
+  findArticlesForCase,
+  summaryMessages,
+  replyMessages,
+} from './agentAssist.js';
+import {
   getCaseOwnerAndStatus,
   listCaseMessages,
   addCaseMessage,
@@ -71,6 +77,10 @@ if (!jwtSecret || jwtSecret.length < 32) {
 
 // Initialize the client. It automatically looks for process.env.GROQ_API_KEY
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+const MODEL = 'openai/gpt-oss-120b';
+
+// The longest reply a customer-agent case message can have (see validation.ts).
+const MAX_CASE_MESSAGE = 2000;
 
 const app = express();
 app.use(helmet());
@@ -117,6 +127,16 @@ const caseMessageLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: (_req, res) => String(res.locals.userId),
   message: { error: 'You are sending messages too quickly. Please wait a moment.' },
+});
+
+// AI summaries and suggested replies for agents.
+const agentAiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many AI requests. Please wait a moment.' },
 });
 
 app.use('/auth/login', loginLimiter);
@@ -183,7 +203,7 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
     ];
 
     const tools = [SEARCH_KNOWLEDGE_TOOL, CASE_FORM_TOOL];
-    const model = 'openai/gpt-oss-120b';
+    const model = MODEL;
 
     let caseForm:
       | { title: string; description: string; severity: string }
@@ -633,6 +653,82 @@ app.patch('/agent/kb/:id', requireAuth, requireAgent, async (req, res) => {
     res.status(500).json({ error: 'Failed to update article' });
   }
 });
+
+// ---------- Agent: AI help on a case ----------
+
+// A short summary of the case for the agent. Generated on request, not saved.
+app.post(
+  '/agent/cases/:id/summary',
+  requireAuth,
+  requireAgent,
+  agentAiLimiter,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    try {
+      const caseForAi = await loadCaseForAi(idResult.data);
+      if (!caseForAi) {
+        res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: summaryMessages(caseForAi),
+      });
+      const summary = completion.choices[0]?.message?.content?.trim();
+      if (!summary) {
+        res.status(502).json({ error: 'The AI did not return a summary. Please try again.' });
+        return;
+      }
+      res.json({ summary });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to summarise the case' });
+    }
+  }
+);
+
+// A draft reply to the customer. The agent edits it and sends it themselves.
+app.post(
+  '/agent/cases/:id/suggest-reply',
+  requireAuth,
+  requireAgent,
+  agentAiLimiter,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    try {
+      const caseForAi = await loadCaseForAi(idResult.data);
+      if (!caseForAi) {
+        res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      const articles = await findArticlesForCase(caseForAi);
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        messages: replyMessages(caseForAi, articles),
+      });
+      const reply = completion.choices[0]?.message?.content?.trim();
+      if (!reply) {
+        res.status(502).json({ error: 'The AI did not return a reply. Please try again.' });
+        return;
+      }
+      res.json({
+        reply: reply.slice(0, MAX_CASE_MESSAGE),
+        sources: articles.map((a) => a.title),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to suggest a reply' });
+    }
+  }
+);
 
 const PORT = Number(process.env.PORT) || 3000;
 

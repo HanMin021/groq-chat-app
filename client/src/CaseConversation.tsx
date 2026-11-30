@@ -4,6 +4,7 @@ import {
   listCaseMessages,
   sendAgentCaseMessage,
   sendCaseMessage,
+  suggestCaseReply,
   type CaseMessage,
 } from './api';
 
@@ -29,6 +30,9 @@ export default function CaseConversation({
   const [sending, setSending] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
+  // Agents only: the AI's suggested reply, which they edit before sending.
+  const [suggesting, setSuggesting] = useState(false);
+  const [draftSources, setDraftSources] = useState<string[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastCount = useRef(0);
 
@@ -83,10 +87,34 @@ export default function CaseConversation({
       const send = viewer === 'agent' ? sendAgentCaseMessage : sendCaseMessage;
       setMessages(await send(token, caseId, body));
       setText('');
+      setDraftSources(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send message');
     } finally {
       setSending(false);
+    }
+  }
+
+  // Fills the reply box with an AI draft. Nothing is sent until the agent
+  // presses Send.
+  async function handleSuggest() {
+    if (suggesting) return;
+    if (
+      text.trim() !== '' &&
+      !window.confirm('Replace what you have written with an AI suggestion?')
+    ) {
+      return;
+    }
+    setSuggesting(true);
+    setError('');
+    try {
+      const result = await suggestCaseReply(token, caseId);
+      setText(result.reply);
+      setDraftSources(result.sources);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not suggest a reply');
+    } finally {
+      setSuggesting(false);
     }
   }
 
@@ -147,26 +175,62 @@ export default function CaseConversation({
           This case is closed. Open a new case if you need more help.
         </p>
       ) : (
-        <form onSubmit={handleSend} className="flex gap-2">
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            rows={2}
-            maxLength={2000}
-            placeholder={
-              viewer === 'customer'
-                ? 'Write a reply to the support team...'
-                : 'Write a reply to the customer...'
-            }
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:placeholder:text-slate-400"
-          />
-          <button
-            type="submit"
-            disabled={sending || !text.trim()}
-            className="self-end rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
-          >
-            {sending ? 'Sending...' : 'Send'}
-          </button>
+        <form onSubmit={handleSend} className="space-y-2">
+          {draftSources && (
+            <div className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 text-xs text-violet-800 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-200">
+              <strong>AI draft.</strong> Check and edit it before sending, and
+              fill in anything in [square brackets].
+              {draftSources.length > 0 && (
+                <> Based on: {draftSources.join(', ')}.</>
+              )}
+            </div>
+          )}
+          <div className="flex gap-2">
+            <textarea
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                if (e.target.value.trim() === '') setDraftSources(null);
+              }}
+              rows={draftSources ? 6 : 2}
+              maxLength={2000}
+              placeholder={
+                viewer === 'customer'
+                  ? 'Write a reply to the support team...'
+                  : 'Write a reply to the customer...'
+              }
+              className={`flex-1 rounded-lg border px-3 py-2 text-sm text-slate-900 outline-none focus:ring-2 dark:bg-slate-700 dark:text-slate-100 dark:placeholder:text-slate-400 ${
+                draftSources
+                  ? 'border-violet-300 focus:border-violet-500 focus:ring-violet-200 dark:border-violet-500/50'
+                  : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-200 dark:border-slate-600'
+              }`}
+            />
+            <div className="flex flex-col justify-end gap-2">
+              {viewer === 'agent' && (
+                <button
+                  type="button"
+                  onClick={handleSuggest}
+                  disabled={suggesting || sending}
+                  title="Let the AI draft a reply for you to edit"
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-violet-300 bg-white px-3 py-2 text-sm font-medium text-violet-700 transition hover:bg-violet-50 disabled:opacity-60 dark:border-violet-500/50 dark:bg-slate-800 dark:text-violet-300 dark:hover:bg-violet-950/40"
+                >
+                  {suggesting ? (
+                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-violet-300 border-t-violet-700 dark:border-t-violet-300" />
+                  ) : (
+                    <span aria-hidden="true">✦</span>
+                  )}
+                  {suggesting ? 'Drafting...' : 'Suggest reply'}
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={sending || suggesting || !text.trim()}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
+              >
+                {sending ? 'Sending...' : 'Send'}
+              </button>
+            </div>
+          </div>
         </form>
       )}
     </div>

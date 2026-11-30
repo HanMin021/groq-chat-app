@@ -18,6 +18,8 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 ### For support agents
 - Dashboard listing all cases, filterable by status and severity, with urgent cases first.
 - Case detail with the customer's chat transcript.
+- AI summary at the top of each case (problem, impact, what has been tried, next step).
+- AI-suggested reply to the customer, grounded in the knowledge base. The agent edits it and presses Send; nothing is sent automatically.
 - Change a case's status and assign it to an agent.
 - Internal notes that customers can never see.
 - Reply to customers inside the case.
@@ -28,7 +30,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 43 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 60 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 

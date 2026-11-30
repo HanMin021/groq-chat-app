@@ -248,6 +248,24 @@ export function sendAgentCaseMessage(
   );
 }
 
+// ---------- AI help for agents ----------
+
+export function getCaseSummary(token: string, caseId: number) {
+  return request<{ summary: string }>(
+    `/agent/cases/${caseId}/summary`,
+    { method: 'POST' },
+    token
+  );
+}
+
+export function suggestCaseReply(token: string, caseId: number) {
+  return request<{ reply: string; sources: string[] }>(
+    `/agent/cases/${caseId}/suggest-reply`,
+    { method: 'POST' },
+    token
+  );
+}
+
 // ---------- Knowledge base management (agents) ----------
 
 export type KbArticle = {
