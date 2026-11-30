@@ -42,9 +42,37 @@ const STOP_WORDS = new Set([
   'very', 'out',
 ]);
 
+// Trims common word endings, so "agents", "calls" and "logging" become
+// "agent", "call" and "log". The article text is searched for the trimmed
+// word, so it also finds the longer forms ("agents", "calling"...).
+export function stem(word: string): string {
+  if (word.length > 4 && word.endsWith('ies')) return word.slice(0, -3) + 'y';
+  if (word.length > 4 && /(ss|x|ch|sh)es$/.test(word)) return word.slice(0, -2);
+
+  let base = word;
+  if (word.length > 5 && word.endsWith('ing')) base = word.slice(0, -3);
+  else if (word.length > 4 && word.endsWith('ed')) base = word.slice(0, -2);
+  else if (
+    word.length > 3 &&
+    word.endsWith('s') &&
+    !/(ss|us|is)$/.test(word)
+  ) {
+    return word.slice(0, -1);
+  }
+
+  // Too short to be safe (for example "string" -> "str"): keep the word.
+  if (base === word || base.length < 4) return word;
+  // "logging" -> "logg" -> "log"
+  return /([bdgmnprt])\1$/.test(base) ? base.slice(0, -1) : base;
+}
+
 // The words the search really looks for: no filler words, no repeats.
 export function searchTerms(text: string): string[] {
-  return [...new Set(words(text).filter((w) => !STOP_WORDS.has(w)))];
+  const terms = words(text)
+    .filter((w) => !STOP_WORDS.has(w))
+    .map(stem)
+    .filter((w) => !STOP_WORDS.has(w));
+  return [...new Set(terms)];
 }
 
 // How well an article matches the search words: a hit in the title counts 3,

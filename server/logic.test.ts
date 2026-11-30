@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseNewCase } from './cases.js';
-import { scoreArticle, searchTerms, words } from './kb.js';
+import { scoreArticle, searchTerms, stem, words } from './kb.js';
 
 describe('parseNewCase (the case draft the AI sends back)', () => {
   const draft = JSON.stringify({
@@ -100,5 +100,44 @@ describe('searchTerms (what the search actually looks for)', () => {
 
   it('returns nothing when only filler words are left', () => {
     expect(searchTerms('What can you do for us?')).toEqual([]);
+  });
+});
+
+
+describe('stem (word endings)', () => {
+  it('trims plurals', () => {
+    expect(stem('agents')).toBe('agent');
+    expect(stem('calls')).toBe('call');
+    expect(stem('queries')).toBe('query');
+    expect(stem('switches')).toBe('switch');
+  });
+
+  it('trims -ing and -ed, and a doubled last letter', () => {
+    expect(stem('logging')).toBe('log');
+    expect(stem('failed')).toBe('fail');
+    expect(stem('calling')).toBe('call');
+  });
+
+  it('leaves words that would be cut too short or are not plurals', () => {
+    expect(stem('status')).toBe('status');
+    expect(stem('class')).toBe('class');
+    expect(stem('string')).toBe('string');
+    expect(stem('tried')).toBe('tried');
+    expect(stem('audio')).toBe('audio');
+  });
+});
+
+describe('searchTerms with word endings', () => {
+  it('turns plural and -ing forms into one base word', () => {
+    expect(searchTerms('agents logging calls')).toEqual(['agent', 'log', 'call']);
+  });
+
+  it('treats "agent" and "agents" as the same word', () => {
+    expect(searchTerms('agent agents')).toEqual(['agent']);
+  });
+
+  it('lets a plural question find a singular article', () => {
+    const article = { title: 'Headset checks', keywords: '', content: '' };
+    expect(scoreArticle(searchTerms('my headsets'), article)).toBeGreaterThan(0);
   });
 });
