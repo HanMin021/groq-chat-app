@@ -43,6 +43,51 @@ export async function getMessages(conversationId: number): Promise<ChatMessage[]
   return result.recordset;
 }
 
+// How much of a chat is sent to the AI with each new message. Longer chats
+// would get slower and more expensive every turn, and could fail.
+export const HISTORY_MAX_MESSAGES = 20;
+export const HISTORY_MAX_CHARS = 16000;
+
+// The newest messages of a conversation, oldest first, at most `limit` of them.
+// (The full chat is still loaded with getMessages for the screen.)
+export async function getRecentMessages(
+  conversationId: number,
+  limit = HISTORY_MAX_MESSAGES
+): Promise<ChatMessage[]> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('id', sql.Int, conversationId)
+    .input('limit', sql.Int, limit)
+    .query(
+      `SELECT role, content FROM (
+         SELECT TOP (@limit) id, role, content
+         FROM messages WHERE conversation_id = @id ORDER BY id DESC
+       ) recent
+       ORDER BY id`
+    );
+  return result.recordset;
+}
+
+// Keeps the newest messages that fit in maxChars, and makes sure the kept part
+// starts with a customer message (the AI expects that). `trimmed` says whether
+// anything older was left out.
+export function trimHistory(
+  messages: ChatMessage[],
+  maxChars = HISTORY_MAX_CHARS
+): { messages: ChatMessage[]; trimmed: boolean } {
+  let start = messages.length;
+  let total = 0;
+  while (start > 0) {
+    const size = messages[start - 1]?.content.length ?? 0;
+    if (total + size > maxChars) break;
+    total += size;
+    start--;
+  }
+  while (start < messages.length && messages[start]?.role !== 'user') start++;
+  return { messages: messages.slice(start), trimmed: start > 0 };
+}
+
 export async function addMessage(
   conversationId: number,
   role: 'user' | 'assistant',

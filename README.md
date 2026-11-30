@@ -30,7 +30,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 64 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 69 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 
@@ -171,7 +171,7 @@ database/    schema.sql (tables and sample data)
 - The knowledge base and severity levels are sample content, not official Avaya information.
 - Knowledge search is keyword-based.
 - Voice features work in Chrome. Chrome's speech recognition sends audio to Google, so use fictional data only.
-- The whole conversation is sent to the AI on each message.
+- In long chats, only the most recent messages (up to 20, about 16,000 characters) are sent to the AI, so it may ask the customer to repeat older details.
 
 ## Roadmap
 

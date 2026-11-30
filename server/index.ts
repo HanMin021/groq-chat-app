@@ -4,7 +4,11 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
-import { SYSTEM_PROMPT, VOICE_MODE_PROMPT } from './knowledge.js';
+import {
+  SYSTEM_PROMPT,
+  VOICE_MODE_PROMPT,
+  TRIMMED_HISTORY_NOTE,
+} from './knowledge.js';
 import { getPool } from './db.js';
 import { authRouter } from './auth.js';
 import { requireAuth, requireAgent } from './middleware.js';
@@ -12,8 +16,11 @@ import {
   createConversation,
   conversationBelongsToUser,
   getMessages,
+  getRecentMessages,
+  trimHistory,
+  HISTORY_MAX_MESSAGES,
   addMessage,
-    listConversations,
+  listConversations,
   deleteConversation,
   type ChatMessage,
 } from './chats.js';
@@ -185,6 +192,7 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
 
     let convId: number;
     let history: ChatMessage[] = [];
+    let historyTrimmed = false;
 
     if (conversationId === undefined) {
       convId = await createConversation(userId, message.trim().slice(0, 50));
@@ -197,19 +205,23 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
         res.status(404).json({ error: 'Conversation not found' });
         return;
       }
-      history = await getMessages(convId);
+      // Only the recent part of a long chat goes to the AI. One extra message
+      // is loaded to find out whether anything older exists.
+      const recent = await getRecentMessages(convId, HISTORY_MAX_MESSAGES + 1);
+      const olderExist = recent.length > HISTORY_MAX_MESSAGES;
+      const trimmed = trimHistory(olderExist ? recent.slice(1) : recent);
+      history = trimmed.messages;
+      historyTrimmed = olderExist || trimmed.trimmed;
     }
 
     await addMessage(convId, 'user', message);
 
+    let systemPrompt = SYSTEM_PROMPT;
+    if (historyTrimmed) systemPrompt += `\n\n## Long chat\n${TRIMMED_HISTORY_NOTE}`;
+    if (voice === true) systemPrompt += `\n\n## Voice mode\n${VOICE_MODE_PROMPT}`;
+
     const chatMessages: any[] = [
-      {
-        role: 'system',
-        content:
-          voice === true
-            ? `${SYSTEM_PROMPT}\n\n## Voice mode\n${VOICE_MODE_PROMPT}`
-            : SYSTEM_PROMPT,
-      },
+      { role: 'system', content: systemPrompt },
       ...history,
       { role: 'user', content: message },
     ];

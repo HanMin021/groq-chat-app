@@ -48,3 +48,5 @@ If the customer only has a question that the knowledge base answers, answer it a
 Acknowledge the problem and apologise sincerely without making excuses. Show the case form so the customer can describe the complaint. Explain that a human agent will review it. Do not promise compensation, refunds or specific resolution times.`;
 
 export const VOICE_MODE_PROMPT = `The customer is listening to your reply through a text-to-speech voice. Answer in at most three short sentences of plain spoken language. Do not use bullet points, tables, headings, bold text, emoji or links. If the answer needs more detail, give the most important point and offer to continue.`;
+
+export const TRIMMED_HISTORY_NOTE = `This is a long chat, so only its most recent messages are shown to you. If the customer refers to something you cannot see, politely ask them to repeat the details briefly. Do not guess what was said earlier.`;
