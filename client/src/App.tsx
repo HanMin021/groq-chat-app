@@ -17,21 +17,26 @@ export default function App() {
   const [token, setToken] = useState<string | null>(() =>
     sessionStorage.getItem('token')
   );
-  const [isAgent, setIsAgent] = useState(false);
+  // null until the server has said who is logged in.
+  const [role, setRole] = useState<'customer' | 'agent' | null>(null);
+  const isAgent = role === 'agent';
   const [view, setView] = useState<'chat' | 'agent' | 'mycases' | 'kb'>(
     'chat'
   );
 
-  // Ask the server whether the logged-in user is an agent.
+  // Ask the server whether the logged-in user is an agent. Agents start on
+  // their dashboard; customers start on the chat.
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
     getMe(token)
       .then((me) => {
-        if (!cancelled) setIsAgent(me.role === 'agent');
+        if (cancelled) return;
+        setRole(me.role);
+        setView(me.role === 'agent' ? 'agent' : 'chat');
       })
       .catch(() => {
-        if (!cancelled) setIsAgent(false);
+        if (!cancelled) setRole('customer');
       });
     return () => {
       cancelled = true;
@@ -46,7 +51,7 @@ export default function App() {
   function handleLogout() {
     sessionStorage.removeItem('token');
     setToken(null);
-    setIsAgent(false);
+    setRole(null);
     setView('chat');
   }
 
@@ -60,9 +65,20 @@ export default function App() {
     return <AuthForm onAuthenticated={handleAuthenticated} />;
   }
 
-    // Agent screens are only for agents; anyone else stays on the chat.
-  const shown =
-    (view === 'agent' || view === 'kb') && !isAgent ? 'chat' : view;
+  // Wait until we know who is logged in, so agents do not see the customer
+  // chat flash up first.
+  if (role === null) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-slate-900">
+        <span className="h-6 w-6 animate-spin rounded-full border-2 border-violet-300 border-t-violet-600" />
+      </div>
+    );
+  }
+
+  // Agent screens are only for agents, and "My cases" only for customers.
+  let shown = view;
+  if ((view === 'agent' || view === 'kb') && !isAgent) shown = 'chat';
+  if (view === 'mycases' && isAgent) shown = 'agent';
 
   // The chat stays mounted (just hidden) while another screen is shown,
   // so its messages and any unsent case form are not lost.
@@ -74,14 +90,14 @@ export default function App() {
           onLogout={handleLogout}
           isAgent={isAgent}
           onOpenAgent={() => setView('agent')}
-          onOpenMyCases={() => setView('mycases')}
+          onOpenMyCases={isAgent ? undefined : () => setView('mycases')}
         />
       </div>
 
       {shown === 'agent' && (
         <AgentDashboard
           token={token}
-          onBack={() => setView('chat')}
+          onTryAssistant={() => setView('chat')}
           onLogout={handleLogout}
           onOpenKb={() => setView('kb')}
         />

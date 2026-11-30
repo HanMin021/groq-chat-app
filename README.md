@@ -24,6 +24,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Internal notes that customers can never see.
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
+- Agents start on the dashboard. "Try the assistant" opens the chat in preview mode to check answers; agents cannot open cases (enforced on the server).
 
 ### Security and quality
 - Passwords hashed with bcrypt; login tokens (JWT) that expire; automatic logout on an invalid token.

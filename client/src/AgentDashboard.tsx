@@ -4,7 +4,7 @@ import CaseDetail from './CaseDetail';
 
 type Props = {
   token: string;
-  onBack: () => void;
+  onTryAssistant: () => void;
   onLogout: () => void;
   onOpenKb: () => void;
 };
@@ -28,7 +28,7 @@ const selectClass =
 
 export default function AgentDashboard({
   token,
-  onBack,
+  onTryAssistant,
   onLogout,
   onOpenKb,
 }: Props) {
@@ -80,10 +80,10 @@ export default function AgentDashboard({
             📚 Knowledge base
           </button>
           <button
-            onClick={onBack}
+            onClick={onTryAssistant}
             className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
           >
-            ← Back to chat
+            ✦ Try the assistant
           </button>
           <button
             onClick={onLogout}

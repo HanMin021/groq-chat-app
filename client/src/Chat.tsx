@@ -271,20 +271,23 @@ export default function Chat({
               </button>
             )}
 
-                        {isAgent && onOpenAgent && (
+            {isAgent && onOpenAgent && (
               <button
                 onClick={onOpenAgent}
                 className="rounded-lg bg-emerald-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-emerald-700"
               >
-                🛠 Agent dashboard
+                ← Back to dashboard
               </button>
             )}
-            <button
-              onClick={openBlankCaseForm}
-              className="rounded-lg bg-indigo-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-indigo-700"
-            >
-              📝 Open a case
-            </button>
+            {/* Only customers open cases. */}
+            {!isAgent && (
+              <button
+                onClick={openBlankCaseForm}
+                className="rounded-lg bg-indigo-600 px-3 py-1 text-sm font-medium text-white transition hover:bg-indigo-700"
+              >
+                📝 Open a case
+              </button>
+            )}
                         {onOpenMyCases && (
               <button
                 onClick={onOpenMyCases}
@@ -307,6 +310,14 @@ export default function Chat({
             </button>
           </div>
         </header>
+
+        {isAgent && (
+          <div className="border-b border-violet-200 bg-violet-50 px-6 py-2 text-center text-sm text-violet-800 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-200">
+            <strong>Assistant preview.</strong> Chat as a customer would to
+            check how the assistant answers, for example after editing an
+            article. No case can be opened from here.
+          </div>
+        )}
 
         <main className="flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-2xl space-y-4">
@@ -373,14 +384,27 @@ export default function Chat({
               )
             )}
 
-            {caseDraft && (
-              <CaseForm
-                key={caseDraft.id}
-                token={token}
-                conversationId={conversationId}
-                draft={caseDraft.draft}
-              />
-            )}
+            {caseDraft &&
+              (isAgent ? (
+                <div className="rounded-xl border border-dashed border-violet-300 bg-violet-50 px-4 py-3 text-sm text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/40 dark:text-violet-200">
+                  <strong>Preview:</strong> here a customer would see a case
+                  form to check and submit
+                  {caseDraft.draft.title ? (
+                    <>
+                      {' '}(title: “{caseDraft.draft.title}”, severity:{' '}
+                      {caseDraft.draft.severity})
+                    </>
+                  ) : null}
+                  . Agents cannot open cases.
+                </div>
+              ) : (
+                <CaseForm
+                  key={caseDraft.id}
+                  token={token}
+                  conversationId={conversationId}
+                  draft={caseDraft.draft}
+                />
+              ))}
 
             {sending && messages[messages.length - 1]?.content === '' && (
               <div className="flex items-center gap-2.5" aria-live="polite">

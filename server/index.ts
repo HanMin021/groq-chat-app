@@ -444,6 +444,14 @@ app.post('/cases', requireAuth, async (req, res) => {
 
   try {
     const userId: number = res.locals.userId;
+    // Cases are raised by customers. Agents work them; they do not open them.
+    const profile = await getUserProfile(userId);
+    if (profile?.role === 'agent') {
+      res.status(403).json({
+        error: 'Agents cannot open cases. Cases are opened by customers.',
+      });
+      return;
+    }
     if (
       newCase.conversationId !== undefined &&
       !(await conversationBelongsToUser(newCase.conversationId, userId))
