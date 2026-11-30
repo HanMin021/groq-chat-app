@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   deleteConversation,
   getMessages,
@@ -15,6 +22,18 @@ import remarkGfm from 'remark-gfm';
 import { useSpeechRecognition } from './useSpeechRecognition';
 import { speak, speechOutputSupported, stopSpeaking } from './speech';
 import { useTheme } from './useTheme';
+
+// The server accepts messages of up to 4000 characters.
+const MAX_MESSAGE_LENGTH = 4000;
+// The message box grows with the text up to this height, then scrolls.
+const MAX_INPUT_HEIGHT = 240;
+
+const SUGGESTIONS = [
+  'Our agents cannot log in',
+  'Customers hear one-way audio on calls',
+  'What are the severity levels?',
+  'I want to open a support case',
+];
 
 type Props = {
   token: string;
@@ -38,6 +57,7 @@ export default function Chat({
   const [error, setError] = useState('');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [voiceLang, setVoiceLang] = useState('en-US');
   const voice = useSpeechRecognition(voiceLang, (text) => setInput(text));
   const [speakReplies, setSpeakReplies] = useState(false);
@@ -54,6 +74,30 @@ export default function Chat({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending, caseDraft]);
+
+  // Grow the message box to fit its text (also after voice input fills it).
+  useLayoutEffect(() => {
+    const box = inputRef.current;
+    if (!box) return;
+    box.style.height = 'auto';
+    box.style.height = `${Math.min(box.scrollHeight, MAX_INPUT_HEIGHT)}px`;
+    box.style.overflowY =
+      box.scrollHeight > MAX_INPUT_HEIGHT ? 'auto' : 'hidden';
+  }, [input]);
+
+  // Enter sends; Shift+Enter starts a new line. While typing Chinese with an
+  // input method, Enter picks the characters and must not send.
+  function handleInputKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function pickSuggestion(text: string) {
+    setInput(text);
+    inputRef.current?.focus();
+  }
 
   // Load the chat history once when the screen opens.
   useEffect(() => {
@@ -135,8 +179,11 @@ export default function Chat({
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       setSending(false);
+      inputRef.current?.focus();
     }
   }
+
+  const remaining = MAX_MESSAGE_LENGTH - input.length;
 
   return (
     <div className="flex h-screen bg-slate-50 dark:bg-slate-900">
@@ -149,9 +196,14 @@ export default function Chat({
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
-          <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-            Groq Chat
-          </h1>
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-sm text-white shadow-md shadow-violet-500/30">
+              ✦
+            </div>
+            <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+              Support Assistant
+            </h1>
+          </div>
           <div className="flex items-center gap-4">
             {speechOutputSupported && (
               <button
@@ -209,23 +261,50 @@ export default function Chat({
         <main className="flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-2xl space-y-4">
             {messages.length === 0 && !caseDraft && (
-              <p className="pt-20 text-center text-slate-400">
-                Send a message to start chatting.
-              </p>
+              <div className="flex flex-col items-center pt-16 text-center">
+                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-2xl text-white shadow-lg shadow-violet-500/30">
+                  ✦
+                </div>
+                <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
+                  How can I help today?
+                </h2>
+                <p className="mt-1 max-w-md text-sm text-slate-500 dark:text-slate-400">
+                  Ask a support question in English, Bahasa Melayu, 中文 or
+                  粵語. If I can't solve it, I'll prepare a case for a human
+                  agent.
+                </p>
+                <div className="mt-6 grid w-full max-w-lg gap-2 sm:grid-cols-2">
+                  {SUGGESTIONS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => pickSuggestion(s)}
+                      className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-violet-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-violet-500/60"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
 
             {messages.map((m, i) => (
               <div
                 key={i}
-                className={
-                  m.role === 'user' ? 'flex justify-end' : 'flex justify-start'
-                }
+                className={`flex gap-2.5 ${
+                  m.role === 'user' ? 'justify-end' : 'justify-start'
+                }`}
               >
+                {m.role === 'assistant' && (
+                  <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-xs text-white">
+                    ✦
+                  </div>
+                )}
                 <div
-                  className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
+                  className={`max-w-[80%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 ${
                     m.role === 'user'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100'
+                      ? 'rounded-br-md bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20'
+                      : 'rounded-tl-md border border-slate-200/70 bg-white text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
                   }`}
                 >
                   {m.role === 'assistant' ? (
@@ -250,7 +329,19 @@ export default function Chat({
               />
             )}
 
-            {sending && <p className="text-sm text-slate-400">Thinking...</p>}
+            {sending && (
+              <div className="flex items-center gap-2.5" aria-live="polite">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-xs text-white">
+                  ✦
+                </div>
+                <div className="flex items-center gap-1 rounded-2xl rounded-tl-md border border-slate-200/70 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+                  <span className="sr-only">Thinking...</span>
+                  <span className="typing-dot h-2 w-2 rounded-full bg-violet-400" />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-violet-400" />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-violet-400" />
+                </div>
+              </div>
+            )}
             {error && (
               <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
                 {error}
@@ -265,50 +356,87 @@ export default function Chat({
           </div>
         </main>
 
-        <form
-          onSubmit={handleSubmit}
-          className="border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800"
-        >
-          <div className="mx-auto flex max-w-2xl gap-2">
-            {voice.supported && (
-              <>
-                <select
-                  value={voiceLang}
-                  onChange={(e) => setVoiceLang(e.target.value)}
-                  title="Voice language"
-                  className="rounded-lg border border-slate-300 bg-white px-2 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200"
-                >
-                  <option value="en-US">English</option>
-                  <option value="ms-MY">Bahasa Melayu</option>
-                  <option value="zh-CN">普通话</option>
-                  <option value="yue-Hant-HK">粵語</option>
-                </select>
-                <button
-                  type="button"
-                  onClick={voice.listening ? voice.stop : voice.start}
-                  className={`rounded-lg px-3 py-2 text-sm font-medium transition ${
-                    voice.listening
-                      ? 'bg-red-600 text-white hover:bg-red-700'
-                      : 'bg-slate-200 text-slate-800 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
-                  }`}
-                >
-                  {voice.listening ? 'Stop' : '🎤 Speak'}
-                </button>
-              </>
-            )}
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Type a message..."
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:placeholder:text-slate-400"
-            />
-            <button
-              type="submit"
-              disabled={sending || !input.trim()}
-              className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
-            >
-              Send
-            </button>
+        <form onSubmit={handleSubmit} className="px-4 pt-2 pb-4">
+          <div className="mx-auto max-w-2xl">
+            <div className="rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/60 transition focus-within:border-violet-400 focus-within:shadow-[0_0_0_4px_rgba(139,92,246,0.12)] dark:border-slate-700 dark:bg-slate-800 dark:shadow-black/30 dark:focus-within:border-violet-500">
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleInputKeyDown}
+                maxLength={MAX_MESSAGE_LENGTH}
+                placeholder={
+                  voice.listening ? 'Listening...' : 'Describe your issue or ask a question...'
+                }
+                aria-label="Message"
+                className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-slate-900 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+              />
+
+              <div className="flex items-center gap-2 px-2.5 pb-2.5">
+                {voice.supported && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={voice.listening ? voice.stop : voice.start}
+                      title={voice.listening ? 'Stop listening' : 'Speak your message'}
+                      className={`flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-medium transition ${
+                        voice.listening
+                          ? 'animate-pulse bg-red-600 text-white hover:bg-red-700'
+                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      {voice.listening ? '■ Stop' : '🎤 Speak'}
+                    </button>
+                    <select
+                      value={voiceLang}
+                      onChange={(e) => setVoiceLang(e.target.value)}
+                      title="Voice language"
+                      className="h-9 rounded-xl bg-transparent px-2 text-sm text-slate-600 outline-none hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 [&>option]:text-slate-900"
+                    >
+                      <option value="en-US">English</option>
+                      <option value="ms-MY">Bahasa Melayu</option>
+                      <option value="zh-CN">普通话</option>
+                      <option value="yue-Hant-HK">粵語</option>
+                    </select>
+                  </>
+                )}
+
+                <div className="ml-auto flex items-center gap-3">
+                  {remaining <= 500 && (
+                    <span
+                      className={`text-xs tabular-nums ${
+                        remaining <= 100 ? 'text-rose-500' : 'text-slate-400'
+                      }`}
+                    >
+                      {remaining} left
+                    </span>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={sending || !input.trim()}
+                    aria-label="Send message"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-md shadow-violet-500/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 19V5M5 12l7-7 7 7" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <p className="mt-1.5 hidden text-center text-xs text-slate-400 sm:block dark:text-slate-500">
+              Enter to send · Shift + Enter for a new line
+            </p>
           </div>
         </form>
       </div>

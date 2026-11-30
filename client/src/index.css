@@ -1,3 +1,141 @@
 @import "tailwindcss";
 @plugin "@tailwindcss/typography";
 @custom-variant dark (&:where(.dark, .dark *));
+
+/* ---------- Login screen: futuristic background ---------- */
+
+/* Faint glowing grid that slowly drifts. */
+.auth-grid {
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.07) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+  animation: grid-drift 30s linear infinite;
+}
+
+@keyframes grid-drift {
+  to {
+    background-position: 48px 48px;
+  }
+}
+
+/* Blurred colour blobs that float behind the card. */
+.auth-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  opacity: 0.55;
+  animation: orb-float 18s ease-in-out infinite alternate;
+}
+
+@keyframes orb-float {
+  0% {
+    transform: translate(0, 0) scale(1);
+  }
+  50% {
+    transform: translate(40px, -30px) scale(1.1);
+  }
+  100% {
+    transform: translate(-30px, 20px) scale(0.95);
+  }
+}
+
+/* Thin gradient border that rotates around the login card. */
+@property --auth-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+.auth-card-border {
+  background: conic-gradient(
+    from var(--auth-angle),
+    rgba(34, 211, 238, 0.9),
+    rgba(139, 92, 246, 0.2),
+    rgba(217, 70, 239, 0.9),
+    rgba(34, 211, 238, 0.2),
+    rgba(34, 211, 238, 0.9)
+  );
+  animation: border-spin 8s linear infinite;
+}
+
+@keyframes border-spin {
+  to {
+    --auth-angle: 360deg;
+  }
+}
+
+/* Light sweep across the main button on hover. */
+.auth-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.auth-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.35) 50%,
+    transparent 70%
+  );
+  transform: translateX(-100%);
+  transition: transform 0.7s ease;
+}
+
+.auth-shine:hover::after {
+  transform: translateX(100%);
+}
+
+/* Card slides up gently when the screen opens. */
+.auth-enter {
+  animation: auth-enter 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes auth-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.98);
+  }
+}
+
+/* ---------- Chat: "thinking" dots ---------- */
+
+.typing-dot {
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+/* People who ask their system for less motion get a still screen. */
+@media (prefers-reduced-motion: reduce) {
+  .auth-grid,
+  .auth-orb,
+  .auth-card-border,
+  .auth-enter,
+  .typing-dot {
+    animation: none;
+  }
+}
