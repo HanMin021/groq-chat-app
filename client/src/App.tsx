@@ -7,10 +7,15 @@ import MyCases from './MyCases';
 import { getMe, setUnauthorizedHandler } from './api';
 import { useTheme } from './useTheme';
 
+// Each browser tab keeps its own login (sessionStorage), so a customer and an
+// agent can be logged in side by side. A new tab starts logged out.
+// Remove the old login that all tabs used to share.
+localStorage.removeItem('token');
+
 export default function App() {
   useTheme();
   const [token, setToken] = useState<string | null>(() =>
-    localStorage.getItem('token')
+    sessionStorage.getItem('token')
   );
   const [isAgent, setIsAgent] = useState(false);
   const [view, setView] = useState<'chat' | 'agent' | 'mycases' | 'kb'>(
@@ -34,12 +39,12 @@ export default function App() {
   }, [token]);
 
   function handleAuthenticated(newToken: string) {
-    localStorage.setItem('token', newToken);
+    sessionStorage.setItem('token', newToken);
     setToken(newToken);
   }
 
   function handleLogout() {
-    localStorage.removeItem('token');
+    sessionStorage.removeItem('token');
     setToken(null);
     setIsAgent(false);
     setView('chat');
