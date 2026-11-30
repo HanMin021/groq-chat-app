@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseNewCase } from './cases.js';
-import { scoreArticle, words } from './kb.js';
+import { scoreArticle, searchTerms, words } from './kb.js';
 
 describe('parseNewCase (the case draft the AI sends back)', () => {
   const draft = JSON.stringify({
@@ -81,5 +81,24 @@ describe('scoreArticle (how well an article matches)', () => {
 
   it('returns 0 when nothing matches', () => {
     expect(scoreArticle(['licence'], article)).toBe(0);
+  });
+});
+
+describe('searchTerms (what the search actually looks for)', () => {
+  it('drops filler words', () => {
+    expect(searchTerms('How do I check our one-way audio?')).toEqual([
+      'check',
+      'one',
+      'way',
+      'audio',
+    ]);
+  });
+
+  it('removes repeated words', () => {
+    expect(searchTerms('audio audio headset')).toEqual(['audio', 'headset']);
+  });
+
+  it('returns nothing when only filler words are left', () => {
+    expect(searchTerms('What can you do for us?')).toEqual([]);
   });
 });

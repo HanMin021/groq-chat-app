@@ -30,6 +30,23 @@ export function words(text: string): string[] {
     .filter((w) => w.length >= 3);
 }
 
+// Everyday words that appear in almost every article and say nothing about the topic.
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'you', 'your', 'yours', 'our', 'ours', 'are',
+  'was', 'were', 'that', 'this', 'these', 'those', 'from', 'have', 'has',
+  'had', 'not', 'but', 'any', 'all', 'can', 'could', 'would', 'should',
+  'will', 'what', 'when', 'where', 'which', 'who', 'why', 'how', 'please',
+  'help', 'need', 'needs', 'want', 'does', 'did', 'doing', 'about', 'into',
+  'than', 'then', 'there', 'their', 'them', 'they', 'also', 'just', 'get',
+  'got', 'its', 'may', 'might', 'been', 'being', 'some', 'such', 'too',
+  'very', 'out',
+]);
+
+// The words the search really looks for: no filler words, no repeats.
+export function searchTerms(text: string): string[] {
+  return [...new Set(words(text).filter((w) => !STOP_WORDS.has(w)))];
+}
+
 // How well an article matches the search words: a hit in the title counts 3,
 // in the keywords 2 and in the text 1.
 export function scoreArticle(
@@ -52,7 +69,7 @@ export async function searchKnowledge(
   query: string,
   limit = 3
 ): Promise<KbArticle[]> {
-  const terms = words(query);
+  const terms = searchTerms(query);
   if (terms.length === 0) return [];
 
   const pool = await getPool();
