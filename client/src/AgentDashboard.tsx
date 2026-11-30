@@ -23,6 +23,9 @@ const statusLabel: Record<string, string> = {
   closed: 'Closed',
 };
 
+// How often the case list checks for new or changed cases.
+const REFRESH_MS = 10000;
+
 const selectClass =
   'rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200';
 
@@ -42,25 +45,61 @@ export default function AgentDashboard({
   // Bumping this number makes the list load again (Refresh, or after a case changes).
   const [reloadKey, setReloadKey] = useState(0);
 
+  // Cases created after the dashboard was opened get a "New" badge until
+  // the agent opens them.
+  const [openedAt] = useState(() => Date.now());
+  const [viewedIds, setViewedIds] = useState<Set<number>>(() => new Set());
+
   useEffect(() => {
     let cancelled = false;
-    listAgentCases(token, { status, severity })
-      .then((data) => {
-        if (cancelled) return;
-        setCases(data);
-        setError('');
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'Could not load cases');
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+
+    function fetchCases() {
+      listAgentCases(token, { status, severity })
+        .then((data) => {
+          if (cancelled) return;
+          setCases(data);
+          setError('');
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setError(err instanceof Error ? err.message : 'Could not load cases');
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }
+
+    fetchCases();
+
+    // Check for new cases every 10 seconds while this tab is visible, and
+    // straight away when the agent comes back to the tab.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') fetchCases();
+    }, REFRESH_MS);
+    function onVisible() {
+      if (document.visibilityState === 'visible') fetchCases();
+    }
+    document.addEventListener('visibilitychange', onVisible);
+
     return () => {
       cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [token, status, severity, reloadKey]);
+
+  function isNew(c: AgentCaseSummary) {
+    return (
+      new Date(c.created_at).getTime() > openedAt && !viewedIds.has(c.id)
+    );
+  }
+
+  function selectCase(id: number) {
+    setSelectedId(id);
+    setViewedIds((prev) => new Set(prev).add(id));
+  }
+
+  const newCount = cases.filter(isNew).length;
 
   function load() {
     setReloadKey((k) => k + 1);
@@ -122,9 +161,15 @@ export default function AgentDashboard({
               <option value="medium">Medium</option>
               <option value="low">Low</option>
             </select>
+            {newCount > 0 && (
+              <span className="ml-auto rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                {newCount} new
+              </span>
+            )}
             <button
               onClick={load}
-              className="ml-auto rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+              title="The list also updates by itself every 10 seconds"
+              className={`${newCount > 0 ? '' : 'ml-auto'} rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600`}
             >
               ↻ Refresh
             </button>
@@ -146,7 +191,7 @@ export default function AgentDashboard({
             {cases.map((c) => (
               <button
                 key={c.id}
-                onClick={() => setSelectedId(c.id)}
+                onClick={() => selectCase(c.id)}
                 className={`block w-full rounded-xl border px-4 py-3 text-left transition ${
                   c.id === selectedId
                     ? 'border-indigo-400 bg-indigo-50 dark:border-indigo-500 dark:bg-indigo-950'
@@ -154,8 +199,15 @@ export default function AgentDashboard({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                    #{c.id} {c.title}
+                  <span className="flex min-w-0 items-center gap-2">
+                    {isNew(c) && (
+                      <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                        New
+                      </span>
+                    )}
+                    <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                      #{c.id} {c.title}
+                    </span>
                   </span>
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
