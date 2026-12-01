@@ -7,6 +7,7 @@ import MyCases from './MyCases';
 import Insights from './Insights';
 import { getMe, setUnauthorizedHandler } from './api';
 import { useTheme } from './useTheme';
+import { caseFromAddress } from './caseLink';
 
 // Each browser tab keeps its own login (sessionStorage), so a customer and an
 // agent can be logged in side by side. A new tab starts logged out.
@@ -26,7 +27,8 @@ export default function App() {
   >('chat');
 
   // Ask the server whether the logged-in user is an agent. Agents start on
-  // their dashboard; customers start on the chat.
+  // their dashboard; customers start on the chat, or on their cases if they
+  // came from a link in an email (…/?case=12).
   useEffect(() => {
     if (!token) return;
     let cancelled = false;
@@ -34,7 +36,9 @@ export default function App() {
       .then((me) => {
         if (cancelled) return;
         setRole(me.role);
-        setView(me.role === 'agent' ? 'agent' : 'chat');
+        setView(
+          me.role === 'agent' ? 'agent' : caseFromAddress() ? 'mycases' : 'chat'
+        );
       })
       .catch(() => {
         if (!cancelled) setRole('customer');

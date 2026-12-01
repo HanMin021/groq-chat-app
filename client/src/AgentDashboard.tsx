@@ -1,8 +1,18 @@
 import { useEffect, useState } from 'react';
 import { listAgentCases, type AgentCaseSummary } from './api';
 import CaseDetail from './CaseDetail';
+import ConsoleLogo from './ConsoleLogo';
+import ThemeToggle from './ThemeToggle';
 import AgentSkills from './AgentSkills';
 import { CATEGORIES, CATEGORY_LABELS, categoryLabel } from './categories';
+import { caseFromAddress, clearCaseFromAddress } from './caseLink';
+import {
+  SEVERITY_BAR,
+  SEVERITY_CHIP,
+  STATUS_DOT,
+  STATUS_LABEL,
+  timeAgo,
+} from './caseStyles';
 
 type Props = {
   token: string;
@@ -12,25 +22,14 @@ type Props = {
   onOpenInsights: () => void;
 };
 
-const severityStyle: Record<string, string> = {
-  urgent: 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300',
-  high: 'bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300',
-  medium: 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
-  low: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300',
-};
-
-const statusLabel: Record<string, string> = {
-  open: 'Open',
-  in_progress: 'In progress',
-  resolved: 'Resolved',
-  closed: 'Closed',
-};
-
 // How often the case list checks for new or changed cases.
 const REFRESH_MS = 10000;
 
 const selectClass =
-  'rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm text-slate-700 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200';
+  'min-w-0 rounded-lg border border-slate-200 bg-white/90 px-2 py-1.5 text-xs text-slate-700 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-200';
+
+const headerButton =
+  'rounded-xl border border-slate-200 bg-white/70 px-2 py-1.5 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:border-cyan-400/60 hover:text-slate-900 hover:shadow-[0_0_14px_-6px_rgba(34,211,238,0.9)] sm:px-3 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white';
 
 export default function AgentDashboard({
   token,
@@ -48,7 +47,10 @@ export default function AgentDashboard({
   const [showSkills, setShowSkills] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  // A link from an email (…/?case=12) opens that case straight away.
+  const [selectedId, setSelectedId] = useState<number | null>(caseFromAddress);
+
+  useEffect(clearCaseFromAddress, []);
 
   // Bumping this number makes the list load again (Refresh, or after a case changes).
   const [reloadKey, setReloadKey] = useState(0);
@@ -57,6 +59,13 @@ export default function AgentDashboard({
   // the agent opens them.
   const [openedAt] = useState(() => Date.now());
   const [viewedIds, setViewedIds] = useState<Set<number>>(() => new Set());
+  // Used for "5m ago" times; moves on once a minute.
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -114,44 +123,52 @@ export default function AgentDashboard({
   }
 
   return (
-    <div className="flex h-dvh flex-col bg-slate-50 dark:bg-slate-900">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3 dark:border-slate-700 dark:bg-slate-800">
-        <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-          Agent dashboard
+    // overflow-clip (not overflow-hidden): a hidden-overflow box can still be
+    // scrolled by scrollIntoView, which would push the whole page up.
+    <div className="relative flex h-dvh flex-col overflow-clip bg-slate-100 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      {/* Faint grid and glow behind everything, in their own clipped layer */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-clip">
+        <div className="console-grid absolute inset-0" />
+        <div className="absolute -top-40 left-1/3 h-80 w-[36rem] rounded-full bg-cyan-400/10 blur-3xl" />
+      </div>
+
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/70 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3 dark:border-white/10 dark:bg-slate-950/70">
+        <h1 className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+          <ConsoleLogo className="h-9 w-9 drop-shadow-[0_4px_12px_rgba(59,130,246,0.45)]" />
+          <span className="leading-tight">
+            <span className="block">
+              Agent{' '}
+              <span className="bg-gradient-to-r from-cyan-500 to-blue-600 bg-clip-text text-transparent">
+                console
+              </span>
+            </span>
+            <span className="block text-[10px] font-medium tracking-[0.18em] text-slate-400 uppercase">
+              Avaya Support
+            </span>
+          </span>
         </h1>
         {/* On phones the buttons show only their icons */}
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-3">
-          <button
-            onClick={() => setShowSkills(true)}
-            title="My skills"
-            className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
-          >
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <ThemeToggle />
+          <button onClick={() => setShowSkills(true)} title="My skills" className={headerButton}>
             🎯<span className="hidden sm:inline"> My skills</span>
           </button>
-          <button
-            onClick={onOpenInsights}
-            title="Insights"
-            className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
-          >
+          <button onClick={onOpenInsights} title="Insights" className={headerButton}>
             📊<span className="hidden sm:inline"> Insights</span>
           </button>
           <button
             onClick={onOpenKb}
             title="Knowledge base"
-            className="rounded-lg bg-indigo-600 px-2 py-1 text-sm font-medium whitespace-nowrap text-white transition hover:bg-indigo-700 sm:px-3"
+            className="rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 px-2 py-1.5 text-sm font-medium whitespace-nowrap text-white shadow-sm transition hover:brightness-110 sm:px-3"
           >
             📚<span className="hidden sm:inline"> Knowledge base</span>
           </button>
-          <button
-            onClick={onTryAssistant}
-            title="Try the assistant"
-            className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
-          >
+          <button onClick={onTryAssistant} title="Try the assistant" className={headerButton}>
             ✦<span className="hidden sm:inline"> Try the assistant</span>
           </button>
           <button
             onClick={onLogout}
-            className="text-sm whitespace-nowrap text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+            className="px-1.5 text-sm whitespace-nowrap text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
           >
             Log out
           </button>
@@ -162,130 +179,170 @@ export default function AgentDashboard({
         <AgentSkills token={token} onClose={() => setShowSkills(false)} />
       )}
 
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {/* Left side: filters and the case list. On phones it hides while a case is open. */}
         <section
-          className={`min-w-0 flex-col border-r border-slate-200 md:flex md:w-1/2 dark:border-slate-700 ${
+          className={`min-w-0 flex-col border-r border-slate-200/80 bg-white/40 backdrop-blur-sm md:flex md:w-[22rem] md:shrink-0 lg:w-[26rem] dark:border-white/10 dark:bg-slate-950/40 ${
             selectedId === null ? 'flex w-full' : 'hidden'
           }`}
         >
-          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-3 sm:px-4 dark:border-slate-700 dark:bg-slate-800">
-            <select
-              value={assignee}
-              onChange={(e) => setAssignee(e.target.value)}
-              className={selectClass}
-              aria-label="Filter by agent"
-            >
-              <option value="">Everyone's cases</option>
-              <option value="me">Assigned to me</option>
-              <option value="unassigned">Unassigned</option>
-            </select>
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              className={selectClass}
-              aria-label="Filter by category"
-            >
-              <option value="">All categories</option>
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {CATEGORY_LABELS[c]}
-                </option>
-              ))}
-            </select>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value)}
-              className={selectClass}
-              aria-label="Filter by status"
-            >
-              <option value="">All statuses</option>
-              <option value="open">Open</option>
-              <option value="in_progress">In progress</option>
-              <option value="resolved">Resolved</option>
-              <option value="closed">Closed</option>
-            </select>
-            <select
-              value={severity}
-              onChange={(e) => setSeverity(e.target.value)}
-              className={selectClass}
-              aria-label="Filter by severity"
-            >
-              <option value="">All severities</option>
-              <option value="urgent">Urgent</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
-            </select>
-            {newCount > 0 && (
-              <span className="ml-auto rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
-                {newCount} new
-              </span>
-            )}
-            <button
-              onClick={load}
-              title="The list also updates by itself every 10 seconds"
-              className={`${newCount > 0 ? '' : 'ml-auto'} rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600`}
-            >
-              ↻ Refresh
-            </button>
+          <div className="space-y-2 border-b border-slate-200/80 px-3 py-3 dark:border-white/10">
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.16em] text-slate-500 uppercase dark:text-slate-400">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60 motion-reduce:animate-none" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                </span>
+                Live queue · {cases.length}
+              </p>
+              <div className="flex items-center gap-2">
+                {newCount > 0 && (
+                  <span className="rounded-full border border-emerald-400/50 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    {newCount} new
+                  </span>
+                )}
+                <button
+                  onClick={load}
+                  title="The list also updates by itself every 10 seconds"
+                  className="rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  ↻ Refresh
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                value={assignee}
+                onChange={(e) => setAssignee(e.target.value)}
+                className={selectClass}
+                aria-label="Filter by agent"
+              >
+                <option value="">Everyone's cases</option>
+                <option value="me">Assigned to me</option>
+                <option value="unassigned">Unassigned</option>
+              </select>
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className={selectClass}
+                aria-label="Filter by category"
+              >
+                <option value="">All categories</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {CATEGORY_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                className={selectClass}
+                aria-label="Filter by status"
+              >
+                <option value="">All statuses</option>
+                <option value="open">Open</option>
+                <option value="in_progress">In progress</option>
+                <option value="resolved">Resolved</option>
+                <option value="closed">Closed</option>
+              </select>
+              <select
+                value={severity}
+                onChange={(e) => setSeverity(e.target.value)}
+                className={selectClass}
+                aria-label="Filter by severity"
+              >
+                <option value="">All severities</option>
+                <option value="urgent">Urgent</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-3">
             {loading && (
-              <p className="p-2 text-sm text-slate-400">Loading cases...</p>
+              <div className="space-y-2" aria-label="Loading cases">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-20 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800/70"
+                  />
+                ))}
+              </div>
             )}
             {error && (
-              <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+              <p className="rounded-xl border border-red-300/60 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300">
                 {error}
               </p>
             )}
             {!loading && !error && cases.length === 0 && (
-              <p className="p-2 text-sm text-slate-400">No cases found.</p>
+              <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400 dark:border-white/10">
+                No cases found.
+              </p>
             )}
 
-            {cases.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => selectCase(c.id)}
-                className={`block w-full rounded-xl border px-4 py-3 text-left transition ${
-                  c.id === selectedId
-                    ? 'border-indigo-400 bg-indigo-50 dark:border-indigo-500 dark:bg-indigo-950'
-                    : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    {isNew(c) && (
-                      <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                        New
-                      </span>
-                    )}
-                    <span className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                      #{c.id} {c.title}
-                    </span>
-                  </span>
+            {cases.map((c) => {
+              const selected = c.id === selectedId;
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => selectCase(c.id)}
+                  aria-current={selected ? 'true' : undefined}
+                  className={`relative block w-full overflow-hidden rounded-xl border py-3 pr-3 pl-4 text-left transition ${
+                    selected
+                      ? 'border-cyan-400/70 bg-gradient-to-r from-cyan-50 to-violet-50 shadow-[0_0_0_1px_rgba(34,211,238,0.3),0_10px_28px_-14px_rgba(139,92,246,0.7)] dark:from-cyan-500/10 dark:to-violet-500/10'
+                      : 'border-slate-200/80 bg-white/80 hover:-translate-y-px hover:border-slate-300 hover:shadow-md dark:border-white/10 dark:bg-slate-900/60 dark:hover:border-white/20'
+                  }`}
+                >
                   <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
-                      severityStyle[c.severity] ?? ''
-                    }`}
-                  >
-                    {c.severity}
-                  </span>
-                </div>
-                <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-500 dark:text-slate-400">
-                  <span>{statusLabel[c.status] ?? c.status}</span>
-                  <span>{categoryLabel(c.category)}</span>
-                  <span>{c.customer_email}</span>
-                  <span>
-                    {c.assigned_email
-                      ? `Assigned: ${c.assigned_email}`
-                      : 'Unassigned'}
-                  </span>
-                  <span>{new Date(c.created_at).toLocaleString()}</span>
-                </div>
-              </button>
-            ))}
+                    aria-hidden="true"
+                    className={`absolute inset-y-0 left-0 w-1 ${SEVERITY_BAR[c.severity] ?? ''}`}
+                  />
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      {isNew(c) && (
+                        <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase shadow-[0_0_10px_rgba(16,185,129,0.7)]">
+                          New
+                        </span>
+                      )}
+                      <span className="truncate text-sm font-medium">
+                        <span className="font-mono text-xs text-slate-400">#{c.id}</span>{' '}
+                        {c.title}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
+                        SEVERITY_CHIP[c.severity] ?? ''
+                      }`}
+                    >
+                      {c.severity}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                    <span className="flex items-center gap-1.5">
+                      <span className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[c.status] ?? ''}`} />
+                      {STATUS_LABEL[c.status] ?? c.status}
+                    </span>
+                    <span>{categoryLabel(c.category)}</span>
+                    <span title={new Date(c.created_at).toLocaleString()}>
+                      {timeAgo(c.created_at, now)}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-400 dark:text-slate-500">
+                    <span className="truncate">{c.customer_email}</span>
+                    <span
+                      className={`shrink-0 truncate ${
+                        c.assigned_email ? '' : 'font-medium text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {c.assigned_email ? `→ ${c.assigned_email}` : 'Unassigned'}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -296,14 +353,17 @@ export default function AgentDashboard({
           }`}
         >
           {selectedId === null ? (
-            <p className="p-6 text-sm text-slate-400">
-              Select a case to see its details.
-            </p>
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+              <ConsoleLogo className="h-16 w-16 opacity-90 drop-shadow-[0_8px_24px_rgba(59,130,246,0.5)]" />
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                Select a case to see its AI summary, conversation and notes.
+              </p>
+            </div>
           ) : (
             <>
               <button
                 onClick={() => setSelectedId(null)}
-                className="m-3 mb-0 rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 hover:bg-slate-200 md:hidden dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                className="m-3 mb-0 rounded-xl border border-slate-200 bg-white/70 px-3 py-1 text-sm font-medium text-slate-600 md:hidden dark:border-white/10 dark:bg-white/5 dark:text-slate-200"
               >
                 ← Back to cases
               </button>

@@ -1,6 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore } from 'react';
 
 type Theme = 'light' | 'dark';
+
+// One theme for the whole app. Several screens show a theme switch (and the
+// chat stays mounted in the background), so the theme lives here, outside
+// any component, and every switch reads the same value.
 
 function getInitialTheme(): Theme {
   const saved = localStorage.getItem('theme');
@@ -10,17 +14,27 @@ function getInitialTheme(): Theme {
     : 'light';
 }
 
+let current: Theme = getInitialTheme();
+const listeners = new Set<() => void>();
+
+function apply() {
+  document.documentElement.classList.toggle('dark', current === 'dark');
+  localStorage.setItem('theme', current);
+}
+apply();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function toggleTheme() {
+  current = current === 'dark' ? 'light' : 'dark';
+  apply();
+  listeners.forEach((listener) => listener());
+}
+
 export function useTheme() {
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('theme', theme);
-  }, [theme]);
-
-  function toggleTheme() {
-    setTheme((t) => (t === 'dark' ? 'light' : 'dark'));
-  }
-
+  const theme = useSyncExternalStore(subscribe, () => current);
   return { theme, toggleTheme };
 }

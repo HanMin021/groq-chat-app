@@ -21,7 +21,7 @@ export default function CaseRating({ token, caseItem, onRated }: Props) {
 
   if (caseItem.rating !== null) {
     return (
-      <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+      <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3 py-2 text-sm text-slate-600 dark:border-white/10 dark:bg-slate-950/40 dark:text-slate-300">
         Your rating: <Stars value={caseItem.rating} />
         {caseItem.rating_comment && (
           <p className="mt-1 whitespace-pre-wrap text-slate-500 dark:text-slate-400">
@@ -51,7 +51,7 @@ export default function CaseRating({ token, caseItem, onRated }: Props) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="mt-3 space-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 dark:border-amber-500/30 dark:bg-amber-950/30"
+      className="mt-4 space-y-2 rounded-xl border border-amber-300/60 bg-gradient-to-br from-amber-50 to-orange-50/60 px-4 py-3 shadow-[0_0_24px_-12px_rgba(251,191,36,0.8)] dark:border-amber-500/30 dark:from-amber-950/30 dark:to-orange-950/20"
     >
       <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
         How did we do on this case?
@@ -66,7 +66,9 @@ export default function CaseRating({ token, caseItem, onRated }: Props) {
             aria-label={`${n} star${n === 1 ? '' : 's'}: ${LABELS[n]}`}
             aria-pressed={rating === n}
             className={`text-2xl leading-none transition hover:scale-110 ${
-              n <= shown ? 'text-amber-400' : 'text-slate-300 dark:text-slate-600'
+              n <= shown
+                ? 'text-amber-400 drop-shadow-[0_0_6px_rgba(251,191,36,0.7)]'
+                : 'text-slate-300 dark:text-slate-600'
             }`}
           >
             ★
@@ -84,12 +86,12 @@ export default function CaseRating({ token, caseItem, onRated }: Props) {
             rows={2}
             maxLength={1000}
             placeholder="Anything you'd like to tell us? (optional)"
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-200 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100"
+            className="w-full rounded-xl border border-slate-200 bg-white/90 px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/30 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-100"
           />
           <button
             type="submit"
             disabled={saving}
-            className="rounded-lg bg-amber-500 px-4 py-1.5 text-sm font-medium text-white transition hover:bg-amber-600 disabled:opacity-60"
+            className="rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-1.5 text-sm font-medium text-white shadow-sm transition hover:brightness-110 disabled:opacity-60"
           >
             {saving ? 'Sending...' : 'Send rating'}
           </button>

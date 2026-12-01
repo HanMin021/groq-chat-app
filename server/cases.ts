@@ -476,3 +476,50 @@ export async function listTeamSkills() {
     })
   );
 }
+
+// ---------- For email notifications ----------
+
+// The few case details an agent email needs, and the assigned agent's email.
+export async function getCaseForEmail(caseId: number): Promise<{
+  id: number;
+  title: string;
+  severity: string;
+  category: string;
+  status: string;
+  assignedEmail: string | null;
+  customerEmail: string | null;
+} | null> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('id', sql.Int, caseId)
+    .query(
+      `SELECT c.id, c.title, c.severity, c.category, c.status,
+              a.email AS assignedEmail, u.email AS customerEmail
+       FROM cases c
+       LEFT JOIN users a ON a.id = c.assigned_to AND a.role = 'agent'
+       LEFT JOIN users u ON u.id = c.user_id AND u.role = 'customer'
+       WHERE c.id = @id`
+    );
+  return result.recordset[0] ?? null;
+}
+
+export async function listAgentEmails(): Promise<string[]> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .query("SELECT email FROM users WHERE role = 'agent' ORDER BY email");
+  return result.recordset.map((r: { email: string }) => r.email);
+}
+
+// Who a case is assigned to right now (null = nobody). Undefined if the case
+// does not exist.
+export async function getCaseAssignee(caseId: number): Promise<number | null | undefined> {
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('id', sql.Int, caseId)
+    .query('SELECT assigned_to FROM cases WHERE id = @id');
+  const row = result.recordset[0];
+  return row ? row.assigned_to : undefined;
+}

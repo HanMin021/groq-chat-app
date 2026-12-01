@@ -28,6 +28,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
 - Cases have a category (login, audio, routing, reports, upgrades, licences, other). Each agent picks the categories they handle under "My skills", and a new case is assigned to the matching agent with the fewest open cases.
+- Email notifications: an agent is emailed when a case is assigned to them and when their customer replies (at most once per case every 10 minutes); all agents are emailed about an urgent case nobody has the skill for. Set `SMTP_HOST` in `server/.env` (`ethereal` for a free test inbox; see `.env.example`).
 - Knowledge gaps: customer questions that found no article, with a one-click "Write article".
 - Insights (supervisor dashboard): cases by status, severity and day, average time to first reply, helpful-answer rate and average case rating, for the last 7, 30 or 90 days.
 - Agents start on the dashboard. "Try the assistant" opens the chat in preview mode to check answers; agents cannot open cases (enforced on the server).
@@ -37,7 +38,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 87 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 94 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 
@@ -64,6 +65,7 @@ The Groq API key and the database password stay on the server. The browser only 
 | Voice | Browser Web Speech API (input and read-aloud) |
 | Server | Node.js, Express 5, TypeScript |
 | Validation and security | Zod, bcryptjs, jsonwebtoken, helmet, express-rate-limit |
+| Email | Nodemailer (any SMTP server; Ethereal for testing) |
 | Database | Microsoft SQL Server (Express edition for local development) |
 | AI | Groq API (`openai/gpt-oss-120b`) with tool calling (`search_knowledge`, `open_case_form`) |
 | Quality | Vitest, ESLint, GitHub Actions |

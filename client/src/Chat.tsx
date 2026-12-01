@@ -24,7 +24,9 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useSpeechRecognition } from './useSpeechRecognition';
 import { speak, speechOutputSupported, stopSpeaking } from './speech';
-import { useTheme } from './useTheme';
+import ThemeToggle from './ThemeToggle';
+import ConsoleLogo from './ConsoleLogo';
+import { HEADER_BUTTON } from './ui';
 
 // The server accepts messages of up to 4000 characters.
 const MAX_MESSAGE_LENGTH = 4000;
@@ -34,11 +36,14 @@ const MAX_INPUT_HEIGHT = 240;
 const UNREAD_CHECK_MS = 20000;
 
 const SUGGESTIONS = [
-  'Our agents cannot log in',
-  'Customers hear one-way audio on calls',
-  'What are the severity levels?',
-  'I want to open a support case',
+  { icon: '🔐', text: 'Our agents cannot log in' },
+  { icon: '🎧', text: 'Customers hear one-way audio on calls' },
+  { icon: '📊', text: 'What are the severity levels?' },
+  { icon: '📝', text: 'I want to open a support case' },
 ];
+
+// What the assistant can do, shown on the welcome screen.
+const FEATURES = ['4 languages', 'Voice input', 'Hand-off to a human agent'];
 
 type Props = {
   token: string;
@@ -73,7 +78,6 @@ export default function Chat({
     draft: CaseDraft;
     id: number;
   } | null>(null);
-  const { theme, toggleTheme } = useTheme();
   // Phones: whether the chat list drawer is open.
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Agent replies on the customer's cases they have not read yet.
@@ -84,6 +88,8 @@ export default function Chat({
 
   // Scroll to the newest message whenever the chat changes.
   useEffect(() => {
+    // An empty chat shows the welcome screen, which should start at the top.
+    if (messages.length === 0 && !caseDraft) return;
     // While a reply streams in, jump instead of gliding so it does not stutter.
     bottomRef.current?.scrollIntoView({
       behavior: sending ? 'auto' : 'smooth',
@@ -305,7 +311,15 @@ export default function Chat({
   const remaining = MAX_MESSAGE_LENGTH - input.length;
 
   return (
-    <div className="flex h-dvh bg-slate-50 dark:bg-slate-900">
+    // overflow-clip (not overflow-hidden): a hidden-overflow box can still be
+    // scrolled by scrollIntoView, which would push the whole page up.
+    <div className="relative flex h-dvh overflow-clip bg-slate-100 dark:bg-slate-950">
+      {/* Faint grid and coloured glows behind everything, in their own clipped layer */}
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-clip">
+        <div className="console-grid absolute inset-0" />
+        <div className="absolute -top-40 right-0 h-96 w-[40rem] rounded-full bg-cyan-400/10 blur-3xl" />
+        <div className="absolute -bottom-48 left-1/4 h-96 w-[36rem] rounded-full bg-blue-600/10 blur-3xl" />
+      </div>
       <Sidebar
         conversations={conversations}
         activeId={conversationId}
@@ -322,25 +336,32 @@ export default function Chat({
         mobileOpen={sidebarOpen}
         onCloseMobile={() => setSidebarOpen(false)}
       />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5 sm:px-6 sm:py-3 dark:border-slate-700 dark:bg-slate-800">
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <header className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white/70 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3 dark:border-white/10 dark:bg-slate-950/70">
           <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             {/* Phones: the chat list opens as a drawer */}
             <button
               onClick={() => setSidebarOpen(true)}
               aria-label="Open chat list"
-              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-700"
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-200/70 md:hidden dark:text-slate-300 dark:hover:bg-white/10"
             >
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true">
                 <path d="M4 6h16M4 12h16M4 18h16" />
               </svg>
             </button>
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-sm text-white shadow-md shadow-violet-500/30">
-              ✦
+            <ConsoleLogo className="h-9 w-9 shrink-0 drop-shadow-[0_4px_12px_rgba(59,130,246,0.45)]" />
+            <div className="hidden min-w-0 leading-tight sm:block">
+              <h1 className="truncate text-lg font-semibold tracking-tight text-slate-900 dark:text-white">
+                Support{' '}
+                <span className="bg-gradient-to-r from-cyan-500 to-blue-600 bg-clip-text text-transparent">
+                  Assistant
+                </span>
+              </h1>
+              <p className="flex items-center gap-1.5 text-[10px] font-medium tracking-[0.18em] text-slate-400 uppercase">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)]" />
+                Online · Avaya Support
+              </p>
             </div>
-            <h1 className="hidden truncate text-lg font-semibold text-slate-900 sm:block dark:text-slate-100">
-              Support Assistant
-            </h1>
           </div>
           {/* On phones the buttons show only their icons */}
           <div className="flex items-center gap-1.5 sm:gap-3">
@@ -351,11 +372,11 @@ export default function Chat({
                   setSpeakReplies(!speakReplies);
                 }}
                 title={speakReplies ? 'Voice on' : 'Voice off'}
-                className={`rounded-lg px-2 py-1 text-sm font-medium transition sm:px-3 ${
+                className={
                   speakReplies
-                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-200'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
-                }`}
+                    ? 'rounded-xl border border-cyan-400/60 bg-cyan-500/10 px-2 py-1.5 text-sm font-medium whitespace-nowrap text-cyan-700 shadow-[0_0_14px_-6px_rgba(34,211,238,0.9)] transition sm:px-3 dark:text-cyan-300'
+                    : HEADER_BUTTON
+                }
               >
                 {speakReplies ? '🔊' : '🔈'}
                 <span className="hidden lg:inline">
@@ -367,7 +388,7 @@ export default function Chat({
             {isAgent && onOpenAgent && (
               <button
                 onClick={onOpenAgent}
-                className="rounded-lg bg-emerald-600 px-2 py-1 text-sm font-medium whitespace-nowrap text-white transition hover:bg-emerald-700 sm:px-3"
+                className="rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 px-2 py-1.5 text-sm font-medium whitespace-nowrap text-white shadow-sm transition hover:brightness-110 sm:px-3"
               >
                 ←<span className="hidden sm:inline"> Back to dashboard</span>
               </button>
@@ -377,7 +398,7 @@ export default function Chat({
               <button
                 onClick={openBlankCaseForm}
                 title="Open a case"
-                className="rounded-lg bg-indigo-600 px-2 py-1 text-sm font-medium whitespace-nowrap text-white transition hover:bg-indigo-700 sm:px-3"
+                className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-2 py-1.5 text-sm font-medium whitespace-nowrap text-white shadow-[0_6px_20px_-8px_rgba(37,99,235,0.8)] transition hover:brightness-110 sm:px-3"
               >
                 📝<span className="hidden sm:inline"> Open a case</span>
               </button>
@@ -390,29 +411,20 @@ export default function Chat({
                     ? `My cases: ${unreadReplies} new ${unreadReplies === 1 ? 'reply' : 'replies'}`
                     : 'My cases'
                 }
-                className="relative rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium whitespace-nowrap text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                className={`relative ${HEADER_BUTTON}`}
               >
                 📋<span className="hidden sm:inline"> My cases</span>
                 {unreadReplies > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-bold text-white ring-2 ring-white dark:ring-slate-800">
+                  <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[11px] font-bold text-white shadow-[0_0_10px_rgba(244,63,94,0.8)] ring-2 ring-white dark:ring-slate-950">
                     {unreadReplies > 9 ? '9+' : unreadReplies}
                   </span>
                 )}
               </button>
             )}
-            <button
-              onClick={toggleTheme}
-              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-              className="rounded-lg bg-slate-100 px-2 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 sm:px-3 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
-            >
-              {theme === 'dark' ? '☀️' : '🌙'}
-              <span className="hidden lg:inline">
-                {theme === 'dark' ? ' Light' : ' Dark'}
-              </span>
-            </button>
+            <ThemeToggle />
             <button
               onClick={onLogout}
-              className="text-sm whitespace-nowrap text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+              className="px-1.5 text-sm whitespace-nowrap text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
             >
               Log out
             </button>
@@ -420,7 +432,7 @@ export default function Chat({
         </header>
 
         {isAgent && (
-          <div className="border-b border-violet-200 bg-violet-50 px-6 py-2 text-center text-sm text-violet-800 dark:border-violet-500/30 dark:bg-violet-950/40 dark:text-violet-200">
+          <div className="border-b border-cyan-300/50 bg-cyan-50/80 px-6 py-2 text-center text-sm text-cyan-900 backdrop-blur dark:border-cyan-500/20 dark:bg-cyan-950/30 dark:text-cyan-100">
             <strong>Assistant preview.</strong> Chat as a customer would to
             check how the assistant answers, for example after editing an
             article. No case can be opened from here.
@@ -430,27 +442,58 @@ export default function Chat({
         <main className="flex-1 overflow-y-auto px-4 py-6">
           <div className="mx-auto max-w-2xl space-y-4">
             {messages.length === 0 && !caseDraft && (
-              <div className="flex flex-col items-center pt-16 text-center">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-2xl text-white shadow-lg shadow-violet-500/30">
-                  ✦
+              <div className="flex flex-col items-center pt-10 text-center sm:pt-16">
+                {/* Logo with a soft glowing ring */}
+                <div className="relative mb-5">
+                  <div
+                    aria-hidden="true"
+                    className="absolute -inset-4 rounded-[1.75rem] bg-gradient-to-br from-cyan-400/30 to-blue-600/30 blur-xl"
+                  />
+                  <ConsoleLogo className="relative h-16 w-16 drop-shadow-[0_10px_30px_rgba(59,130,246,0.55)]" />
                 </div>
-                <h2 className="text-xl font-semibold text-slate-900 dark:text-slate-100">
-                  How can I help today?
+                <h2 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl dark:text-white">
+                  How can I{' '}
+                  <span className="bg-gradient-to-r from-cyan-500 to-blue-600 bg-clip-text text-transparent">
+                    help
+                  </span>{' '}
+                  today?
                 </h2>
-                <p className="mt-1 max-w-md text-sm text-slate-500 dark:text-slate-400">
+                <p className="mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
                   Ask a support question in English, Bahasa Melayu, 中文 or
                   粵語. If I can't solve it, I'll prepare a case for a human
                   agent.
                 </p>
-                <div className="mt-6 grid w-full max-w-lg gap-2 sm:grid-cols-2">
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {FEATURES.map((f) => (
+                    <span
+                      key={f}
+                      className="rounded-full border border-slate-200 bg-white/70 px-3 py-1 text-xs text-slate-600 backdrop-blur dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+                    >
+                      {f}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-8 grid w-full max-w-xl gap-2.5 sm:grid-cols-2">
                   {SUGGESTIONS.map((s) => (
                     <button
-                      key={s}
+                      key={s.text}
                       type="button"
-                      onClick={() => pickSuggestion(s)}
-                      className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-left text-sm text-slate-700 shadow-sm transition hover:-translate-y-0.5 hover:border-violet-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-violet-500/60"
+                      onClick={() => pickSuggestion(s.text)}
+                      className="group flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white/80 px-4 py-3 text-left text-sm text-slate-700 shadow-sm backdrop-blur transition hover:-translate-y-0.5 hover:border-cyan-400/60 hover:shadow-[0_10px_30px_-12px_rgba(34,211,238,0.6)] dark:border-white/10 dark:bg-slate-900/60 dark:text-slate-200"
                     >
-                      {s}
+                      <span
+                        aria-hidden="true"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-base transition group-hover:bg-cyan-500/10 dark:bg-white/5"
+                      >
+                        {s.icon}
+                      </span>
+                      <span className="min-w-0 flex-1">{s.text}</span>
+                      <span
+                        aria-hidden="true"
+                        className="text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-cyan-500 dark:text-slate-600"
+                      >
+                        →
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -467,9 +510,7 @@ export default function Chat({
                 }`}
               >
                 {m.role === 'assistant' && (
-                  <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-xs text-white">
-                    ✦
-                  </div>
+                  <ConsoleLogo className="mt-1 h-8 w-8 shrink-0 drop-shadow-[0_4px_10px_rgba(59,130,246,0.35)]" />
                 )}
                 <div
                   className={`flex max-w-[80%] min-w-0 flex-col gap-1 ${
@@ -479,8 +520,8 @@ export default function Chat({
                 <div
                   className={`max-w-full whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 ${
                     m.role === 'user'
-                      ? 'rounded-br-md bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20'
-                      : 'rounded-tl-md border border-slate-200/70 bg-white text-slate-900 shadow-sm dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                      ? 'rounded-br-md bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-[0_8px_24px_-10px_rgba(37,99,235,0.8)]'
+                      : 'rounded-tl-md border border-slate-200/80 bg-white/90 text-slate-900 shadow-sm backdrop-blur dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-100'
                   }`}
                 >
                   {m.role === 'assistant' ? (
@@ -512,7 +553,7 @@ export default function Chat({
                               ? rating === 1
                                 ? 'bg-emerald-100 dark:bg-emerald-950'
                                 : 'bg-rose-100 dark:bg-rose-950'
-                              : 'opacity-50 grayscale hover:bg-slate-100 hover:opacity-100 hover:grayscale-0 dark:hover:bg-slate-700'
+                              : 'opacity-50 grayscale hover:bg-slate-200/70 hover:opacity-100 hover:grayscale-0 dark:hover:bg-white/10'
                           }`}
                         >
                           {rating === 1 ? '👍' : '👎'}
@@ -528,7 +569,7 @@ export default function Chat({
                         <button
                           type="button"
                           onClick={openBlankCaseForm}
-                          className="font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                          className="font-medium text-cyan-600 hover:underline dark:text-cyan-400"
                         >
                           Open a case
                         </button>{' '}
@@ -544,7 +585,7 @@ export default function Chat({
 
             {caseDraft &&
               (isAgent ? (
-                <div className="rounded-xl border border-dashed border-violet-300 bg-violet-50 px-4 py-3 text-sm text-violet-800 dark:border-violet-500/40 dark:bg-violet-950/40 dark:text-violet-200">
+                <div className="rounded-2xl border border-dashed border-cyan-400/60 bg-cyan-50/80 px-4 py-3 text-sm text-cyan-900 dark:border-cyan-500/30 dark:bg-cyan-950/30 dark:text-cyan-100">
                   <strong>Preview:</strong> here a customer would see a case
                   form to check and submit
                   {caseDraft.draft.title ? (
@@ -567,14 +608,12 @@ export default function Chat({
 
             {sending && messages[messages.length - 1]?.content === '' && (
               <div className="flex items-center gap-2.5" aria-live="polite">
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 via-violet-500 to-fuchsia-500 text-xs text-white">
-                  ✦
-                </div>
-                <div className="flex items-center gap-1 rounded-2xl rounded-tl-md border border-slate-200/70 bg-white px-4 py-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+                <ConsoleLogo className="h-8 w-8 shrink-0 drop-shadow-[0_4px_10px_rgba(59,130,246,0.35)]" />
+                <div className="flex items-center gap-1 rounded-2xl rounded-tl-md border border-slate-200/80 bg-white/90 px-4 py-3 shadow-sm backdrop-blur dark:border-white/10 dark:bg-slate-900/70">
                   <span className="sr-only">Thinking...</span>
-                  <span className="typing-dot h-2 w-2 rounded-full bg-violet-400" />
-                  <span className="typing-dot h-2 w-2 rounded-full bg-violet-400" />
-                  <span className="typing-dot h-2 w-2 rounded-full bg-violet-400" />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_6px_rgba(34,211,238,0.9)]" />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_6px_rgba(56,189,248,0.9)]" />
+                  <span className="typing-dot h-2 w-2 rounded-full bg-blue-500 shadow-[0_0_6px_rgba(59,130,246,0.9)]" />
                 </div>
               </div>
             )}
@@ -594,7 +633,7 @@ export default function Chat({
 
         <form onSubmit={handleSubmit} className="px-4 pt-2 pb-4">
           <div className="mx-auto max-w-2xl">
-            <div className="rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/60 transition focus-within:border-violet-400 focus-within:shadow-[0_0_0_4px_rgba(139,92,246,0.12)] dark:border-slate-700 dark:bg-slate-800 dark:shadow-black/30 dark:focus-within:border-violet-500">
+            <div className="rounded-2xl border border-slate-200/80 bg-white/85 shadow-lg shadow-slate-300/40 backdrop-blur-md transition focus-within:border-cyan-400/70 focus-within:shadow-[0_0_0_4px_rgba(34,211,238,0.12),0_12px_32px_-12px_rgba(37,99,235,0.45)] dark:border-white/10 dark:bg-slate-900/70 dark:shadow-black/40">
               <textarea
                 ref={inputRef}
                 rows={1}
@@ -619,7 +658,7 @@ export default function Chat({
                       className={`flex h-9 items-center gap-1.5 rounded-xl px-3 text-sm font-medium transition ${
                         voice.listening
                           ? 'animate-pulse bg-red-600 text-white hover:bg-red-700'
-                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700'
+                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10'
                       }`}
                     >
                       {voice.listening ? '■ Stop' : '🎤 Speak'}
@@ -628,7 +667,7 @@ export default function Chat({
                       value={voiceLang}
                       onChange={(e) => setVoiceLang(e.target.value)}
                       title="Voice language"
-                      className="h-9 rounded-xl bg-transparent px-2 text-sm text-slate-600 outline-none hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700 [&>option]:text-slate-900"
+                      className="h-9 rounded-xl bg-transparent px-2 text-sm text-slate-600 outline-none hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/10 [&>option]:text-slate-900"
                     >
                       <option value="en-US">English</option>
                       <option value="ms-MY">Bahasa Melayu</option>
@@ -652,7 +691,7 @@ export default function Chat({
                     type="submit"
                     disabled={sending || !input.trim()}
                     aria-label="Send message"
-                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-md shadow-violet-500/30 transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600"
+                    className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 text-white shadow-[0_6px_18px_-6px_rgba(37,99,235,0.9)] transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:from-slate-300 disabled:to-slate-300 disabled:shadow-none dark:disabled:from-slate-600 dark:disabled:to-slate-600"
                   >
                     <svg
                       viewBox="0 0 24 24"

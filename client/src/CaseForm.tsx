@@ -6,6 +6,10 @@ import {
   type SimilarCase,
 } from './api';
 import { CATEGORIES, CATEGORY_LABELS, type CaseCategory } from './categories';
+import { FIELD, GLASS_CARD, PRIMARY_BUTTON } from './ui';
+
+const labelClass =
+  'block space-y-1.5 text-[11px] font-semibold tracking-[0.12em] text-slate-500 uppercase dark:text-slate-400';
 
 type Props = {
   token: string;
@@ -100,31 +104,43 @@ export default function CaseForm({
 
   if (caseNumber !== null) {
     return (
-      <div className="rounded-2xl bg-green-50 px-4 py-3 text-sm text-green-800 dark:bg-green-950 dark:text-green-200">
-        Your case has been opened. Case number: <strong>#{caseNumber}</strong>.
-        A support agent will review it.
+      <div className="flex items-start gap-3 rounded-2xl border border-emerald-300/60 bg-emerald-50/90 px-4 py-3 text-sm text-emerald-900 shadow-[0_0_24px_-10px_rgba(16,185,129,0.8)] backdrop-blur dark:border-emerald-500/30 dark:bg-emerald-950/40 dark:text-emerald-100">
+        <span
+          aria-hidden="true"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-xs text-white"
+        >
+          ✓
+        </span>
+        <p>
+          Your case has been opened. Case number: <strong>#{caseNumber}</strong>.
+          A support agent will review it.
+        </p>
       </div>
     );
   }
 
-  const fieldClass =
-    'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100';
+  const fieldClass = `${FIELD} normal-case tracking-normal font-normal`;
 
   return (
     <form
       onSubmit={handleSubmit}
-      className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-800"
+      className={`relative space-y-4 overflow-hidden p-5 ${GLASS_CARD}`}
     >
-      <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-        Support case
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400 to-transparent"
+      />
+      <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+        <span aria-hidden="true">📝</span> Support case
       </h2>
 
-      <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-200">
+      <p className="flex items-center gap-2 rounded-xl border border-amber-300/60 bg-amber-50/80 px-3 py-2 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-200">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
         Not submitted yet. Check the details, then press “Submit case” so a
         support agent can see it.
       </p>
 
-      <label className="block space-y-1 text-sm text-slate-600 dark:text-slate-300">
+      <label className={labelClass}>
         Title
         <input
           value={title}
@@ -135,7 +151,7 @@ export default function CaseForm({
         />
       </label>
 
-      <label className="block space-y-1 text-sm text-slate-600 dark:text-slate-300">
+      <label className={labelClass}>
         Description
         <textarea
           value={description}
@@ -148,7 +164,7 @@ export default function CaseForm({
       </label>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="block space-y-1 text-sm text-slate-600 dark:text-slate-300">
+        <label className={labelClass}>
           Category
           <select
             value={category}
@@ -163,7 +179,7 @@ export default function CaseForm({
           </select>
         </label>
 
-        <label className="block space-y-1 text-sm text-slate-600 dark:text-slate-300">
+        <label className={labelClass}>
           Severity
           <select
             value={severity}
@@ -179,7 +195,7 @@ export default function CaseForm({
       </div>
 
       {error && (
-        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+        <p className="rounded-xl border border-red-300/60 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300">
           {error}
         </p>
       )}
@@ -187,7 +203,7 @@ export default function CaseForm({
       {similar && similar.length > 0 ? (
         <div
           role="alert"
-          className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100"
+          className="space-y-3 rounded-xl border border-amber-300/70 bg-amber-50/90 px-3 py-3 text-sm text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/30 dark:text-amber-100"
         >
           <p>
             <strong>You may already have a case for this.</strong> These open
@@ -213,7 +229,7 @@ export default function CaseForm({
               <button
                 type="button"
                 onClick={onOpenMyCases}
-                className="rounded-lg bg-indigo-600 px-3 py-1.5 font-medium text-white transition hover:bg-indigo-700"
+                className={PRIMARY_BUTTON}
               >
                 Go to My cases
               </button>
@@ -222,7 +238,7 @@ export default function CaseForm({
               type="button"
               onClick={submitAnyway}
               disabled={submitting}
-              className="rounded-lg bg-white px-3 py-1.5 font-medium text-slate-700 ring-1 ring-slate-300 transition hover:bg-slate-50 disabled:opacity-60 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600 dark:hover:bg-slate-700"
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 font-medium text-slate-700 transition hover:border-cyan-400/60 disabled:opacity-60 dark:border-white/15 dark:bg-white/5 dark:text-slate-200"
             >
               {submitting
                 ? 'Submitting...'
@@ -234,7 +250,7 @@ export default function CaseForm({
         <button
           type="submit"
           disabled={submitting || !title.trim() || !description.trim()}
-          className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
+          className={`w-full ${PRIMARY_BUTTON}`}
         >
           {submitting ? 'Submitting...' : 'Submit case'}
         </button>

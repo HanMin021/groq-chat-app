@@ -36,6 +36,7 @@ import {
   getAgentSkills,
   setAgentSkills,
   listTeamSkills,
+  getCaseAssignee,
   caseFormReason,
   CASE_FORM_TOOL,
   CASE_STATUSES,
@@ -63,6 +64,13 @@ import {
   resolveKnowledgeGap,
 } from './feedback.js';
 import { getInsights } from './insights.js';
+import {
+  notifyAgentReply,
+  notifyCaseAssigned,
+  notifyCaseStatusChanged,
+  notifyCustomerReply,
+  notifyUrgentUnassigned,
+} from './notify.js';
 import {
   encodeEvent,
   mergeToolCallDeltas,
@@ -506,6 +514,13 @@ app.post('/cases', requireAuth, async (req, res) => {
     }
     const created = await createCase(userId, newCase);
     res.status(201).json({ caseNumber: created.id });
+
+    // Emails go out in the background, after the customer has their answer.
+    if (created.assignedTo !== null) {
+      notifyCaseAssigned(created.id);
+    } else if (newCase.severity === 'urgent') {
+      notifyUrgentUnassigned(created.id);
+    }
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to create case' });
@@ -704,6 +719,8 @@ app.post(
         parsed.data.body
       );
       res.status(201).json(await listCaseMessages(idResult.data));
+      // Tell the assigned agent (at most one email per case every 10 minutes).
+      notifyCustomerReply(idResult.data);
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to send message' });
@@ -800,6 +817,9 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
   const { status, assignedTo, category } = parsed.data;
 
   try {
+    // Remembered so the customer is only emailed when the status really changes.
+    const previousStatus =
+      status !== undefined ? (await getCaseOwnerAndStatus(id))?.status : undefined;
     if (status !== undefined && !(await setCaseStatus(id, status))) {
       res.status(404).json({ error: 'Case not found' });
       return;
@@ -808,6 +828,8 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
       res.status(404).json({ error: 'Case not found' });
       return;
     }
+    const previousAssignee =
+      assignedTo !== undefined ? await getCaseAssignee(id) : undefined;
     if (assignedTo !== undefined && !(await assignCase(id, assignedTo))) {
       res
         .status(400)
@@ -815,6 +837,19 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
       return;
     }
     res.json(await getCaseDetail(id));
+
+    // Email the new assignee, unless they assigned the case to themselves
+    // or it was already theirs.
+    if (
+      assignedTo != null &&
+      assignedTo !== res.locals.userId &&
+      assignedTo !== previousAssignee
+    ) {
+      notifyCaseAssigned(id);
+    }
+    if (status !== undefined && previousStatus !== undefined && status !== previousStatus) {
+      notifyCaseStatusChanged(id);
+    }
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to update case' });
@@ -1149,6 +1184,8 @@ app.post(
         parsed.data.body
       );
       res.status(201).json(await listCaseMessages(idResult.data));
+      // Tell the customer (at most one email per case every 10 minutes).
+      notifyAgentReply(idResult.data);
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to send message' });

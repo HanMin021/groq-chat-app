@@ -15,6 +15,8 @@ type Props = {
   viewer: 'customer' | 'agent';
   // Customers cannot reply on a closed case.
   closed?: boolean;
+  // Told how many messages there are whenever the list changes.
+  onCountChange?: (count: number) => void;
 };
 
 const POLL_MS = 5000;
@@ -24,6 +26,7 @@ export default function CaseConversation({
   caseId,
   viewer,
   closed,
+  onCountChange,
 }: Props) {
   const [messages, setMessages] = useState<CaseMessage[]>([]);
   const [text, setText] = useState('');
@@ -47,6 +50,7 @@ export default function CaseConversation({
         const data = await load(token, caseId);
         if (!cancelled) {
           setMessages(data);
+          onCountChange?.(data.length);
           setError('');
         }
       } catch (err) {
@@ -66,7 +70,7 @@ export default function CaseConversation({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [token, caseId, viewer]);
+  }, [token, caseId, viewer, onCountChange]);
 
   // Scroll to the newest message when the number of messages changes.
   useEffect(() => {
@@ -85,7 +89,9 @@ export default function CaseConversation({
     setError('');
     try {
       const send = viewer === 'agent' ? sendAgentCaseMessage : sendCaseMessage;
-      setMessages(await send(token, caseId, body));
+      const updated = await send(token, caseId, body);
+      setMessages(updated);
+      onCountChange?.(updated.length);
       setText('');
       setDraftSources(null);
     } catch (err) {
@@ -125,7 +131,9 @@ export default function CaseConversation({
     <div className="space-y-3">
       <div
         ref={listRef}
-        className="max-h-72 space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-3 dark:bg-slate-900"
+        className={`space-y-3 overflow-y-auto rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-white/10 dark:bg-slate-950/50 ${
+          viewer === 'agent' ? 'max-h-[30rem] min-h-48' : 'max-h-72'
+        }`}
       >
         {loaded && messages.length === 0 && (
           <p className="text-sm text-slate-400">
@@ -144,16 +152,16 @@ export default function CaseConversation({
               className={mine ? 'flex justify-end' : 'flex justify-start'}
             >
               <div
-                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm ${
+                className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-sm ${
                   mine
-                    ? 'bg-indigo-600 text-white'
-                    : 'bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-slate-100'
+                    ? 'rounded-br-md bg-gradient-to-br from-indigo-600 to-violet-600 text-white shadow-[0_6px_20px_-8px_rgba(124,58,237,0.7)]'
+                    : 'rounded-bl-md border border-slate-200 bg-white text-slate-900 shadow-sm dark:border-white/10 dark:bg-slate-800/80 dark:text-slate-100'
                 }`}
               >
                 <p className="whitespace-pre-wrap break-words">{m.body}</p>
                 <p
                   className={`mt-1 text-xs ${
-                    mine ? 'text-indigo-200' : 'text-slate-400'
+                    mine ? 'text-indigo-100/80' : 'text-slate-400'
                   }`}
                 >
                   {m.sender_role === 'agent' ? 'Support agent' : 'Customer'} ·{' '}
@@ -202,10 +210,10 @@ export default function CaseConversation({
                   ? 'Write a reply to the support team...'
                   : 'Write a reply to the customer...'
               }
-              className={`flex-1 rounded-lg border px-3 py-2 text-sm text-slate-900 outline-none focus:ring-2 dark:bg-slate-700 dark:text-slate-100 dark:placeholder:text-slate-400 ${
+              className={`min-w-0 flex-1 rounded-xl border bg-white/90 px-3 py-2 text-sm text-slate-900 outline-none transition focus:ring-2 dark:bg-slate-950/60 dark:text-slate-100 dark:placeholder:text-slate-500 ${
                 draftSources
-                  ? 'border-violet-300 focus:border-violet-500 focus:ring-violet-200 dark:border-violet-500/50'
-                  : 'border-slate-300 focus:border-indigo-500 focus:ring-indigo-200 dark:border-slate-600'
+                  ? 'border-violet-300 focus:border-violet-500 focus:ring-violet-400/30 dark:border-violet-500/50'
+                  : 'border-slate-200 focus:border-cyan-400 focus:ring-cyan-400/30 dark:border-white/10'
               }`}
             />
             <div className="flex flex-col justify-end gap-2">
@@ -215,7 +223,7 @@ export default function CaseConversation({
                   onClick={handleSuggest}
                   disabled={suggesting || sending}
                   title="Let the AI draft a reply for you to edit"
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-violet-300 bg-white px-3 py-2 text-sm font-medium text-violet-700 transition hover:bg-violet-50 disabled:opacity-60 dark:border-violet-500/50 dark:bg-slate-800 dark:text-violet-300 dark:hover:bg-violet-950/40"
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-violet-300 bg-white px-3 py-2 text-sm font-medium whitespace-nowrap text-violet-700 transition hover:bg-violet-50 hover:shadow-[0_0_16px_-6px_rgba(139,92,246,0.9)] disabled:opacity-60 dark:border-violet-500/50 dark:bg-slate-900 dark:text-violet-300 dark:hover:bg-violet-950/40"
                 >
                   {suggesting ? (
                     <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-violet-300 border-t-violet-700 dark:border-t-violet-300" />
@@ -228,9 +236,9 @@ export default function CaseConversation({
               <button
                 type="submit"
                 disabled={sending || suggesting || !text.trim()}
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:opacity-60"
+                className="rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:brightness-110 disabled:opacity-50"
               >
-                {sending ? 'Sending...' : 'Send'}
+                {sending ? 'Sending...' : 'Send ➤'}
               </button>
             </div>
           </div>
