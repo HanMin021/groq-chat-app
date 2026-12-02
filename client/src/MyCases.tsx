@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import ToastStack from './Toasts';
+import { useToasts } from './useToasts';
+import { findIncreases } from './useTitleCount';
 import { listMyCases, type MyCase } from './api';
 import CaseConversation from './CaseConversation';
 import CaseRating from './CaseRating';
@@ -9,7 +12,13 @@ import { caseFromAddress, clearCaseFromAddress } from './caseLink';
 import { SEVERITY_BAR, SEVERITY_CHIP, STATUS_DOT, STATUS_LABEL } from './caseStyles';
 import { GLASS_CARD, HEADER_BUTTON } from './ui';
 
-type Props = { token: string; onBack: () => void; onLogout: () => void };
+type Props = {
+  token: string;
+  onBack: () => void;
+  onLogout: () => void;
+  // Open this case's messages straight away (from a "new reply" pop-up).
+  initialOpenId?: number | null;
+};
 
 // The steps a case goes through, shown as a progress tracker.
 const STEPS = ['open', 'in_progress', 'resolved', 'closed'];
@@ -50,14 +59,35 @@ function StatusTracker({ status }: { status: string }) {
   );
 }
 
-export default function MyCases({ token, onBack, onLogout }: Props) {
+export default function MyCases({ token, onBack, onLogout, initialOpenId }: Props) {
   const [cases, setCases] = useState<MyCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // A link from an email (…/?case=12) opens that case's messages straight away.
-  const [openId, setOpenId] = useState<number | null>(caseFromAddress);
+  // A link from an email (…/?case=12) or a pop-up opens that case's messages
+  // straight away.
+  const [openId, setOpenId] = useState<number | null>(
+    () => initialOpenId ?? caseFromAddress()
+  );
+  // The open case, for the refresh (which runs outside React's render).
+  const openRef = useRef(openId);
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToasts();
+  const seenUnread = useRef(new Map<number, number>());
 
   useEffect(clearCaseFromAddress, []);
+
+  // Opens (or with null, closes) a case's messages. Opening them marks the
+  // replies as read.
+  const openCase = useCallback((id: number | null, scroll = false) => {
+    openRef.current = id;
+    setOpenId(id);
+    if (id === null) return;
+    setCases((prev) => prev.map((x) => (x.id === id ? { ...x, unread_replies: 0 } : x)));
+    if (scroll) {
+      requestAnimationFrame(() =>
+        document.getElementById(`case-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      );
+    }
+  }, []);
 
   // Once the list has loaded, scroll to the case the email linked to.
   const scrolled = useRef(false);
@@ -73,10 +103,24 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
     function load() {
       listMyCases(token)
         .then((data) => {
+          if (cancelled) return;
           // Newest case first.
-          if (!cancelled) {
-            setCases([...data].sort((a, b) => b.id - a.id));
-            setError('');
+          setCases([...data].sort((a, b) => b.id - a.id));
+          setError('');
+          // A pop-up for each new agent reply, except on the open case
+          // (its messages update by themselves).
+          const replied = findIncreases(
+            seenUnread.current,
+            data.map((c) => [c.id, c.unread_replies ?? 0])
+          );
+          for (const id of replied) {
+            if (id === openRef.current) continue;
+            const c = data.find((x) => x.id === id)!;
+            pushToast({
+              title: `💬 Support replied on case #${c.id}`,
+              body: c.title,
+              onOpen: () => openCase(c.id, true),
+            });
           }
         })
         .catch((err) => {
@@ -102,12 +146,15 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [token]);
+  }, [token, pushToast, openCase]);
+
+  // The open case's replies are being read, so they never count as new.
+  const unreadOf = (c: MyCase) => (c.id === openId ? 0 : (c.unread_replies ?? 0));
 
   // Counts for the summary tiles at the top.
   const active = cases.filter((c) => c.status === 'open' || c.status === 'in_progress').length;
   const done = cases.filter((c) => c.status === 'resolved' || c.status === 'closed').length;
-  const unread = cases.reduce((sum, c) => sum + (c.unread_replies ?? 0), 0);
+  const unread = cases.reduce((sum, c) => sum + unreadOf(c), 0);
   const tiles = [
     { label: 'Active cases', value: active, accent: 'from-cyan-400 to-blue-600' },
     { label: 'Resolved', value: done, accent: 'from-emerald-400 to-teal-500' },
@@ -221,10 +268,13 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
                   </h2>
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-1.5 text-xs">
-                  {c.unread_replies > 0 && (
-                    <span className="rounded-full bg-rose-500 px-2 py-0.5 font-semibold text-white shadow-[0_0_10px_rgba(244,63,94,0.7)]">
-                      {c.unread_replies} new{' '}
-                      {c.unread_replies === 1 ? 'reply' : 'replies'}
+                  {unreadOf(c) > 0 && (
+                    <span className="flex items-center gap-1.5 rounded-full bg-rose-500 px-2 py-0.5 font-semibold text-white shadow-[0_0_10px_rgba(244,63,94,0.7)]">
+                      <span className="relative flex h-1.5 w-1.5">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75 motion-reduce:animate-none" />
+                        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+                      </span>
+                      {unreadOf(c)} new {unreadOf(c) === 1 ? 'reply' : 'replies'}
                     </span>
                   )}
                   <span className="flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/70 px-2.5 py-0.5 font-medium text-slate-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-200">
@@ -264,16 +314,10 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
               )}
 
               <button
-                onClick={() => {
-                  setOpenId(openId === c.id ? null : c.id);
-                  // Opening the messages marks the replies as read.
-                  setCases((prev) =>
-                    prev.map((x) => (x.id === c.id ? { ...x, unread_replies: 0 } : x))
-                  );
-                }}
+                onClick={() => openCase(openId === c.id ? null : c.id)}
                 aria-expanded={openId === c.id}
                 className={`mt-4 rounded-xl px-3.5 py-1.5 text-sm font-medium transition ${
-                  c.unread_replies > 0 && openId !== c.id
+                  unreadOf(c) > 0
                     ? 'bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow-[0_6px_18px_-8px_rgba(244,63,94,0.9)] hover:brightness-110'
                     : openId === c.id
                       ? 'border border-cyan-400/60 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
@@ -282,7 +326,7 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
               >
                 {openId === c.id
                   ? 'Hide messages'
-                  : c.unread_replies > 0
+                  : unreadOf(c) > 0
                     ? '💬 Read the new reply'
                     : '💬 Messages'}
               </button>
@@ -301,6 +345,8 @@ export default function MyCases({ token, onBack, onLogout }: Props) {
           ))}
         </div>
       </main>
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

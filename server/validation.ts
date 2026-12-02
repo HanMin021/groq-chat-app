@@ -203,6 +203,14 @@ export const skillsSchema = z.object({
   categories: z.array(z.enum(CATEGORIES, 'Invalid category.')).max(CATEGORIES.length),
 });
 
+// ---------- Agent email settings ----------
+
+export const emailSettingsSchema = z.object({
+  caseAssigned: z.boolean(),
+  customerReply: z.boolean(),
+  urgentUnassigned: z.boolean(),
+});
+
 // ---------- Renaming a chat ----------
 
 export const renameConversationSchema = z.object({

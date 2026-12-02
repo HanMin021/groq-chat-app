@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -18,7 +18,13 @@ import Stars from './Stars';
 import { CATEGORIES, CATEGORY_LABELS, categoryLabel, type CaseCategory } from './categories';
 import { SEVERITY_CHIP, STATUS_DOT, STATUS_LABEL, timeAgo } from './caseStyles';
 
-type Props = { token: string; caseId: number; onChanged: () => void };
+type Props = {
+  token: string;
+  caseId: number;
+  onChanged: () => void;
+  // Open on the Customer messages tab (the case has unread messages).
+  startOnMessages?: boolean;
+};
 
 type Tab = 'overview' | 'messages' | 'chatbot' | 'notes';
 
@@ -65,7 +71,7 @@ function Fact({ label, value, title }: { label: string; value: string; title?: s
   );
 }
 
-export default function CaseDetail({ token, caseId, onChanged }: Props) {
+export default function CaseDetail({ token, caseId, onChanged, startOnMessages }: Props) {
   const [detail, setDetail] = useState<AgentCaseDetail | null>(null);
   const [notes, setNotes] = useState<CaseNote[]>([]);
   const [agents, setAgents] = useState<AgentUser[]>([]);
@@ -73,8 +79,29 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
   const [noteText, setNoteText] = useState('');
   const [addingNote, setAddingNote] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTabState] = useState<Tab>(startOnMessages ? 'messages' : 'overview');
   const [messageCount, setMessageCount] = useState<number | null>(null);
+  // How many messages the agent has seen on the Customer messages tab, so
+  // messages arriving while another tab is shown get a "new" dot.
+  const [seenCount, setSeenCount] = useState<number | null>(null);
+  const tabRef = useRef(tab);
+
+  function setTab(next: Tab) {
+    tabRef.current = next;
+    setTabState(next);
+    if (next === 'messages') setSeenCount(messageCount);
+  }
+
+  // Called by the conversation whenever its message list changes.
+  const handleMessageCount = useCallback((count: number) => {
+    setMessageCount(count);
+    // The first load counts as seen; later ones only while the tab is shown.
+    setSeenCount((seen) => (seen === null || tabRef.current === 'messages' ? count : seen));
+  }, []);
+  const unseenMessages =
+    tab !== 'messages' && messageCount !== null && seenCount !== null
+      ? Math.max(0, messageCount - seenCount)
+      : 0;
   // Used for "5m ago" times; moves on once a minute.
   const [now, setNow] = useState(() => Date.now());
 
@@ -339,6 +366,11 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
                     {t.count}
                   </span>
                 )}
+                {t.id === 'messages' && unseenMessages > 0 && (
+                  <span className="rounded-full bg-rose-500 px-1.5 py-px text-[11px] font-bold text-white shadow-[0_0_10px_rgba(244,63,94,0.8)]">
+                    {unseenMessages} new
+                  </span>
+                )}
               </button>
             );
           })}
@@ -416,7 +448,7 @@ export default function CaseDetail({ token, caseId, onChanged }: Props) {
             caseId={c.id}
             viewer="agent"
             closed={c.status === 'closed'}
-            onCountChange={setMessageCount}
+            onCountChange={handleMessageCount}
           />
         </div>
 

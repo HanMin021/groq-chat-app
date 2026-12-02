@@ -10,7 +10,9 @@
 // only logged.
 
 import nodemailer, { type Transporter } from 'nodemailer';
-import { getCaseForEmail, listAgentEmails } from './cases.js';
+import { agentWantsEmail, getCaseForEmail, listAgentEmails } from './cases.js';
+import { caseFromReplyAddress, caseMessageId, caseReplyAddress } from './replyAddress.js';
+import { markFailed, markSent, queueRetry, takeDueEmails } from './outbox.js';
 
 // ---------- Building the emails (no database or network: easy to test) ----------
 
@@ -22,9 +24,12 @@ export type CaseForEmail = {
   status: string;
   assignedEmail: string | null;
   customerEmail: string | null;
+  // The agent who last replied on the case (for cases nobody is assigned to).
+  lastAgentEmail?: string | null;
 };
 
-export type Email = { to: string; subject: string; text: string; html: string };
+// replyTo is set on customer emails when replying by email is turned on.
+export type Email = { to: string; subject: string; text: string; html: string; replyTo?: string };
 
 const CATEGORY_NAMES: Record<string, string> = {
   login: 'Login & accounts',
@@ -78,13 +83,17 @@ function caseEmail(
   intro: string,
   c: CaseForEmail,
   appUrl: string,
-  audience: Audience = 'agent'
+  audience: Audience = 'agent',
+  replyTo?: string
 ): Email {
   const link = caseLink(appUrl, c.id);
   const severity = capitalise(c.severity);
   const category = CATEGORY_NAMES[c.category] ?? 'Other';
   const status = STATUS_NAMES[c.status] ?? c.status;
   const footer = FOOTERS[audience];
+  const replyHint = replyTo
+    ? 'You can reply to this email to answer on the case. Please write your reply above the old message.'
+    : '';
 
   // Agents need to know how serious the case is; customers want its status.
   const details =
@@ -103,6 +112,7 @@ function caseEmail(
     ...details,
     '',
     `Open the case: ${link}`,
+    ...(replyHint ? ['', replyHint] : []),
     '',
     footer,
   ].join('\n');
@@ -114,11 +124,12 @@ function caseEmail(
     <p style="margin:0 0 4px;font-size:17px;font-weight:600">Case #${c.id}: ${escapeHtml(c.title)}</p>
     <p style="margin:0 0 20px;font-size:14px;color:#475569">${detailsHtml}</p>
     <a href="${escapeHtml(link)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Open the case</a>
+    ${replyHint ? `<p style="margin:16px 0 0;font-size:13px;color:#475569">${escapeHtml(replyHint)}</p>` : ''}
     <p style="margin:24px 0 0;font-size:12px;color:#94a3b8">${escapeHtml(footer)}</p>
   </div>
 </body></html>`;
 
-  return { to, subject, text, html };
+  return replyTo ? { to, subject, text, html, replyTo } : { to, subject, text, html };
 }
 
 export function caseAssignedEmail(to: string, c: CaseForEmail, appUrl: string): Email {
@@ -136,7 +147,9 @@ export function customerReplyEmail(to: string, c: CaseForEmail, appUrl: string):
   return caseEmail(
     to,
     `Customer replied on case #${c.id}: ${c.title}`,
-    'The customer has sent a new message on a case assigned to you.',
+    c.assignedEmail
+      ? 'The customer has sent a new message on a case assigned to you.'
+      : 'The customer has sent a new message on a case you replied to. Nobody is assigned to this case yet.',
     c,
     appUrl
   );
@@ -163,7 +176,17 @@ const STATUS_INTROS: Record<string, string> = {
 };
 
 // c.status must already be the new status.
-export function caseStatusEmail(to: string, c: CaseForEmail, appUrl: string): Email {
+// A closed case takes no more messages, so its emails offer no reply.
+function customerReplyTo(c: CaseForEmail, replyTo?: string): string | undefined {
+  return c.status === 'closed' ? undefined : replyTo;
+}
+
+export function caseStatusEmail(
+  to: string,
+  c: CaseForEmail,
+  appUrl: string,
+  replyTo?: string
+): Email {
   const status = STATUS_NAMES[c.status] ?? c.status;
   return caseEmail(
     to,
@@ -171,24 +194,36 @@ export function caseStatusEmail(to: string, c: CaseForEmail, appUrl: string): Em
     STATUS_INTROS[c.status] ?? `The status of your case is now ${status}.`,
     c,
     appUrl,
-    'customer'
+    'customer',
+    customerReplyTo(c, replyTo)
   );
 }
 
-export function agentReplyEmail(to: string, c: CaseForEmail, appUrl: string): Email {
+export function agentReplyEmail(
+  to: string,
+  c: CaseForEmail,
+  appUrl: string,
+  replyTo?: string
+): Email {
   return caseEmail(
     to,
     `New reply on your case #${c.id}: ${c.title}`,
     'A support agent has replied on your case. Open it to read the reply and answer.',
     c,
     appUrl,
-    'customer'
+    'customer',
+    customerReplyTo(c, replyTo)
   );
 }
 
 // ---------- Sending ----------
 
 let transportPromise: Promise<Transporter | null> | undefined;
+
+// Tests send through their own transport (a fake inbox) instead of SMTP.
+export function useTransport(transport: Transporter | null): void {
+  transportPromise = Promise.resolve(transport);
+}
 
 // Created once, on the first email.
 function getTransport(): Promise<Transporter | null> {
@@ -219,23 +254,64 @@ function getTransport(): Promise<Transporter | null> {
   return transportPromise;
 }
 
+// Sends one email. Returns false when sending is turned off (no SMTP_HOST);
+// throws when the mail server fails.
+async function deliver(email: Email): Promise<boolean> {
+  const transport = await getTransport();
+  if (!transport) {
+    console.log(`[email] (not sent: SMTP_HOST is not set) To: ${email.to} | ${email.subject}`);
+    return false;
+  }
+  // A customer email that can be replied to gets a Message-ID carrying the
+  // case's reply code. Email programs copy it into the reply's In-Reply-To,
+  // so a reply is recognised even when it is not sent to the reply address.
+  const caseId = email.replyTo ? caseFromReplyAddress(email.replyTo) : null;
+  const info = await transport.sendMail({
+    from: process.env.MAIL_FROM || 'Avaya Support Assistant <no-reply@example.com>',
+    ...email,
+    ...(caseId !== null ? { messageId: caseMessageId(caseId) } : {}),
+  });
+  const preview = nodemailer.getTestMessageUrl(info);
+  console.log(
+    `[email] Sent to ${email.to} | ${email.subject}${preview ? ` | View: ${preview}` : ''}`
+  );
+  return true;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// Sends an email. If the mail server fails, the email is saved and
+// retryDueEmails tries it again later.
 async function send(email: Email): Promise<void> {
   try {
-    const transport = await getTransport();
-    if (!transport) {
-      console.log(`[email] (not sent: SMTP_HOST is not set) To: ${email.to} | ${email.subject}`);
-      return;
-    }
-    const info = await transport.sendMail({
-      from: process.env.MAIL_FROM || 'Avaya Support Assistant <no-reply@example.com>',
-      ...email,
-    });
-    const preview = nodemailer.getTestMessageUrl(info);
-    console.log(
-      `[email] Sent to ${email.to} | ${email.subject}${preview ? ` | View: ${preview}` : ''}`
-    );
+    await deliver(email);
   } catch (err) {
-    console.error(`[email] Could not send to ${email.to}:`, err);
+    console.error(`[email] Could not send to ${email.to}, will try again later:`, errorMessage(err));
+    try {
+      await queueRetry(email, err);
+    } catch (saveErr) {
+      console.error('[email] Could not save the email to try again:', saveErr);
+    }
+  }
+}
+
+// Tries again the saved emails that are due. index.ts runs this every minute.
+export async function retryDueEmails(): Promise<void> {
+  if (!(await getTransport())) return;
+  for (const email of await takeDueEmails()) {
+    try {
+      await deliver(email);
+      await markSent(email.id);
+      console.log(`[email] Sent on try ${email.attempts + 1}.`);
+    } catch (err) {
+      const gaveUp = await markFailed(email.id, email.attempts, err);
+      console.error(
+        `[email] Try ${email.attempts + 1} failed for ${email.to}${gaveUp ? '; giving up' : ''}:`,
+        errorMessage(err)
+      );
+    }
   }
 }
 
@@ -247,18 +323,21 @@ function appUrl(): string {
   );
 }
 
-// Runs a notification in the background so the request never waits for it.
-function inBackground(work: () => Promise<void>): void {
-  work().catch((err) => console.error('[email] Notification failed:', err));
+// Runs a notification in the background. Routes do not wait for the returned
+// promise (the request never waits for email); tests do, to check the result.
+// It never rejects.
+function inBackground(work: () => Promise<void>): Promise<void> {
+  return work().catch((err) => console.error('[email] Notification failed:', err));
 }
 
 // ---------- The notifications ----------
 
 // A case was assigned to an agent (automatically or by another agent).
-export function notifyCaseAssigned(caseId: number): void {
-  inBackground(async () => {
+export function notifyCaseAssigned(caseId: number): Promise<void> {
+  return inBackground(async () => {
     const c = await getCaseForEmail(caseId);
     if (!c?.assignedEmail) return;
+    if (!(await agentWantsEmail(c.assignedEmail, 'caseAssigned'))) return;
     await send(caseAssignedEmail(c.assignedEmail, c, appUrl()));
   });
 }
@@ -280,21 +359,24 @@ export function shouldEmailReply(
 }
 
 // The customer replied on a case that is assigned to an agent.
-export function notifyCustomerReply(caseId: number): void {
-  inBackground(async () => {
+export function notifyCustomerReply(caseId: number): Promise<void> {
+  return inBackground(async () => {
     const c = await getCaseForEmail(caseId);
-    if (!c?.assignedEmail) return;
+    // The assigned agent; if nobody is assigned, the agent who last replied.
+    const to = c?.assignedEmail ?? c?.lastAgentEmail;
+    if (!c || !to) return;
+    if (!(await agentWantsEmail(to, 'customerReply'))) return;
     if (!shouldEmailReply(caseId, Date.now())) return;
-    await send(customerReplyEmail(c.assignedEmail, c, appUrl()));
+    await send(customerReplyEmail(to, c, appUrl()));
   });
 }
 
 // An agent changed the status of a case: tell the customer.
-export function notifyCaseStatusChanged(caseId: number): void {
-  inBackground(async () => {
+export function notifyCaseStatusChanged(caseId: number): Promise<void> {
+  return inBackground(async () => {
     const c = await getCaseForEmail(caseId);
     if (!c?.customerEmail) return;
-    await send(caseStatusEmail(c.customerEmail, c, appUrl()));
+    await send(caseStatusEmail(c.customerEmail, c, appUrl(), caseReplyAddress(c.id)));
   });
 }
 
@@ -303,21 +385,21 @@ export function notifyCaseStatusChanged(caseId: number): void {
 const lastAgentReplyEmail = new Map<number, number>();
 
 // An agent replied on a case: tell the customer.
-export function notifyAgentReply(caseId: number): void {
-  inBackground(async () => {
+export function notifyAgentReply(caseId: number): Promise<void> {
+  return inBackground(async () => {
     const c = await getCaseForEmail(caseId);
     if (!c?.customerEmail) return;
     if (!shouldEmailReply(caseId, Date.now(), lastAgentReplyEmail)) return;
-    await send(agentReplyEmail(c.customerEmail, c, appUrl()));
+    await send(agentReplyEmail(c.customerEmail, c, appUrl(), caseReplyAddress(c.id)));
   });
 }
 
-// An urgent case could not be assigned: tell every agent.
-export function notifyUrgentUnassigned(caseId: number): void {
-  inBackground(async () => {
+// An urgent case could not be assigned: tell every agent who wants to know.
+export function notifyUrgentUnassigned(caseId: number): Promise<void> {
+  return inBackground(async () => {
     const c = await getCaseForEmail(caseId);
     if (!c || c.assignedEmail) return;
-    const agents = await listAgentEmails();
+    const agents = await listAgentEmails('urgentUnassigned');
     for (const to of agents) {
       await send(urgentUnassignedEmail(to, c, appUrl()));
     }

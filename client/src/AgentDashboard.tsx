@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listAgentCases, type AgentCaseSummary } from './api';
 import CaseDetail from './CaseDetail';
 import ConsoleLogo from './ConsoleLogo';
 import ThemeToggle from './ThemeToggle';
-import AgentSkills from './AgentSkills';
+import AgentSettings from './AgentSettings';
+import ToastStack from './Toasts';
+import { useToasts } from './useToasts';
+import { findIncreases, useTitleCount } from './useTitleCount';
 import { CATEGORIES, CATEGORY_LABELS, categoryLabel } from './categories';
 import { caseFromAddress, clearCaseFromAddress } from './caseLink';
 import {
@@ -44,11 +47,19 @@ export default function AgentDashboard({
   const [category, setCategory] = useState('');
   // '' = everyone's cases, 'me' = assigned to me, 'unassigned' = nobody's yet
   const [assignee, setAssignee] = useState('');
-  const [showSkills, setShowSkills] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const closeSettings = useCallback(() => setShowSettings(false), []);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   // A link from an email (…/?case=12) opens that case straight away.
   const [selectedId, setSelectedId] = useState<number | null>(caseFromAddress);
+  // The open case, for the list refresh (which runs outside React's render).
+  const selectedRef = useRef(selectedId);
+  // Open the case on its Customer messages tab when it had unread messages.
+  const [openOnMessages, setOpenOnMessages] = useState(false);
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToasts();
+  // The newest customer message per case, to notice new ones.
+  const lastMessageIds = useRef(new Map<number, number>());
 
   useEffect(clearCaseFromAddress, []);
 
@@ -59,6 +70,17 @@ export default function AgentDashboard({
   // the agent opens them.
   const [openedAt] = useState(() => Date.now());
   const [viewedIds, setViewedIds] = useState<Set<number>>(() => new Set());
+
+  // Opens a case (or goes back to the list with null).
+  const showCase = useCallback((id: number | null, unread = 0) => {
+    selectedRef.current = id;
+    setSelectedId(id);
+    setOpenOnMessages(unread > 0);
+    if (id === null) return;
+    setViewedIds((prev) => new Set(prev).add(id));
+    // Opening the case reads its messages, so the badge goes straight away.
+    setCases((prev) => prev.map((c) => (c.id === id ? { ...c, unread_messages: 0 } : c)));
+  }, []);
   // Used for "5m ago" times; moves on once a minute.
   const [now, setNow] = useState(() => Date.now());
 
@@ -76,6 +98,21 @@ export default function AgentDashboard({
           if (cancelled) return;
           setCases(data);
           setError('');
+          // A pop-up for each case with a new customer message, except the
+          // open one (its conversation updates by itself).
+          const changed = findIncreases(
+            lastMessageIds.current,
+            data.map((c) => [c.id, c.last_customer_message_id ?? 0])
+          );
+          for (const id of changed) {
+            if (id === selectedRef.current) continue;
+            const c = data.find((x) => x.id === id)!;
+            pushToast({
+              title: `💬 New message on case #${c.id}`,
+              body: `${c.customer_email}: ${c.title}`,
+              onOpen: () => showCase(c.id, 1),
+            });
+          }
         })
         .catch((err) => {
           if (cancelled) return;
@@ -103,7 +140,7 @@ export default function AgentDashboard({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [token, status, severity, category, assignee, reloadKey]);
+  }, [token, status, severity, category, assignee, reloadKey, pushToast, showCase]);
 
   function isNew(c: AgentCaseSummary) {
     return (
@@ -111,12 +148,15 @@ export default function AgentDashboard({
     );
   }
 
-  function selectCase(id: number) {
-    setSelectedId(id);
-    setViewedIds((prev) => new Set(prev).add(id));
+  // Unread customer messages; the open case's are being read already.
+  function unreadOf(c: AgentCaseSummary) {
+    return c.id === selectedId ? 0 : (c.unread_messages ?? 0);
   }
 
   const newCount = cases.filter(isNew).length;
+  const unreadCases = cases.filter((c) => unreadOf(c) > 0).length;
+  const unreadTotal = cases.reduce((sum, c) => sum + unreadOf(c), 0);
+  useTitleCount(unreadTotal);
 
   function load() {
     setReloadKey((k) => k + 1);
@@ -150,8 +190,8 @@ export default function AgentDashboard({
         {/* On phones the buttons show only their icons */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <ThemeToggle />
-          <button onClick={() => setShowSkills(true)} title="My skills" className={headerButton}>
-            🎯<span className="hidden sm:inline"> My skills</span>
+          <button onClick={() => setShowSettings(true)} title="My settings" className={headerButton}>
+            ⚙️<span className="hidden sm:inline"> My settings</span>
           </button>
           <button onClick={onOpenInsights} title="Insights" className={headerButton}>
             📊<span className="hidden sm:inline"> Insights</span>
@@ -175,8 +215,8 @@ export default function AgentDashboard({
         </div>
       </header>
 
-      {showSkills && (
-        <AgentSkills token={token} onClose={() => setShowSkills(false)} />
+      {showSettings && (
+        <AgentSettings token={token} onClose={closeSettings} />
       )}
 
       <div className="relative flex min-h-0 flex-1">
@@ -196,6 +236,14 @@ export default function AgentDashboard({
                 Live queue · {cases.length}
               </p>
               <div className="flex items-center gap-2">
+                {unreadCases > 0 && (
+                  <span
+                    title="Cases with customer messages nobody has read yet"
+                    className="rounded-full border border-rose-400/50 bg-rose-500/10 px-2.5 py-0.5 text-xs font-semibold text-rose-700 dark:text-rose-300"
+                  >
+                    💬 {unreadCases}
+                  </span>
+                )}
                 {newCount > 0 && (
                   <span className="rounded-full border border-emerald-400/50 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                     {newCount} new
@@ -285,15 +333,23 @@ export default function AgentDashboard({
 
             {cases.map((c) => {
               const selected = c.id === selectedId;
+              const unread = unreadOf(c);
               return (
                 <button
                   key={c.id}
-                  onClick={() => selectCase(c.id)}
+                  onClick={() => showCase(c.id, unread)}
                   aria-current={selected ? 'true' : undefined}
+                  aria-label={
+                    unread > 0
+                      ? `Case #${c.id}: ${c.title}. ${unread} new customer ${unread === 1 ? 'message' : 'messages'}.`
+                      : undefined
+                  }
                   className={`relative block w-full overflow-hidden rounded-xl border py-3 pr-3 pl-4 text-left transition ${
                     selected
                       ? 'border-cyan-400/70 bg-gradient-to-r from-cyan-50 to-violet-50 shadow-[0_0_0_1px_rgba(34,211,238,0.3),0_10px_28px_-14px_rgba(139,92,246,0.7)] dark:from-cyan-500/10 dark:to-violet-500/10'
-                      : 'border-slate-200/80 bg-white/80 hover:-translate-y-px hover:border-slate-300 hover:shadow-md dark:border-white/10 dark:bg-slate-900/60 dark:hover:border-white/20'
+                      : unread > 0
+                        ? 'border-rose-400/70 bg-rose-50/90 shadow-[0_0_0_1px_rgba(244,63,94,0.2),0_10px_26px_-14px_rgba(244,63,94,0.7)] hover:-translate-y-px dark:bg-rose-500/10'
+                        : 'border-slate-200/80 bg-white/80 hover:-translate-y-px hover:border-slate-300 hover:shadow-md dark:border-white/10 dark:bg-slate-900/60 dark:hover:border-white/20'
                   }`}
                 >
                   <span
@@ -302,6 +358,15 @@ export default function AgentDashboard({
                   />
                   <div className="flex items-start justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
+                      {unread > 0 && (
+                        <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-[0_0_10px_rgba(244,63,94,0.8)]">
+                          <span className="relative flex h-1.5 w-1.5">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-75 motion-reduce:animate-none" />
+                            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+                          </span>
+                          {unread} new
+                        </span>
+                      )}
                       {isNew(c) && (
                         <span className="shrink-0 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white uppercase shadow-[0_0_10px_rgba(16,185,129,0.7)]">
                           New
@@ -362,7 +427,7 @@ export default function AgentDashboard({
           ) : (
             <>
               <button
-                onClick={() => setSelectedId(null)}
+                onClick={() => showCase(null)}
                 className="m-3 mb-0 rounded-xl border border-slate-200 bg-white/70 px-3 py-1 text-sm font-medium text-slate-600 md:hidden dark:border-white/10 dark:bg-white/5 dark:text-slate-200"
               >
                 ← Back to cases
@@ -372,11 +437,14 @@ export default function AgentDashboard({
                 token={token}
                 caseId={selectedId}
                 onChanged={load}
+                startOnMessages={openOnMessages}
               />
             </>
           )}
         </section>
       </div>
+
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

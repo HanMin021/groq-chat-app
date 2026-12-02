@@ -4,8 +4,11 @@ import jwt from 'jsonwebtoken';
 import sql from 'mssql';
 import { getPool } from './db.js';
 import { loginSchema, registerSchema, validationMessage } from './validation.js';
+import { LOCK_MS, LoginGuard, lockedMessage } from './loginGuard.js';
 
 export const authRouter = Router();
+
+const loginGuard = new LoginGuard();
 
 function signToken(userId: number, email: string): string {
   const secret = process.env.JWT_SECRET;
@@ -53,6 +56,14 @@ authRouter.post('/login', async (req, res) => {
   }
   const { email: normalizedEmail, password } = parsed.data;
 
+  // A locked account is refused before the password is even checked.
+  const lockedFor = loginGuard.lockedFor(normalizedEmail, Date.now());
+  if (lockedFor > 0) {
+    res.set('Retry-After', String(Math.ceil(lockedFor / 1000)));
+    res.status(429).json({ error: lockedMessage(lockedFor) });
+    return;
+  }
+
   try {
     const pool = await getPool();
     const result = await pool
@@ -66,10 +77,20 @@ authRouter.post('/login', async (req, res) => {
       : false;
 
     if (!user || !passwordOk) {
-      res.status(401).json({ error: 'Invalid email or password' });
+      const left = loginGuard.recordFailure(normalizedEmail, Date.now());
+      if (left === 0) {
+        res.set('Retry-After', String(LOCK_MS / 1000));
+        res.status(429).json({ error: lockedMessage(LOCK_MS) });
+        return;
+      }
+      // Warn only when the lock is close.
+      const warning =
+        left <= 2 ? ` ${left} more ${left === 1 ? 'try' : 'tries'} before this account is locked for 15 minutes.` : '';
+      res.status(401).json({ error: `Invalid email or password.${warning}` });
       return;
     }
 
+    loginGuard.recordSuccess(normalizedEmail);
     res.json({ token: signToken(user.id, normalizedEmail) });
   } catch (err) {
     console.error(err);

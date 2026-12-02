@@ -246,6 +246,34 @@ export function parseNewCase(
 export const CASE_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
 
 // All cases, urgent first. Optional filters by status and severity.
+// The agent_read_at column comes from a later schema.sql. Until it has been
+// run, cases simply show no unread count (instead of the dashboard failing).
+let agentReadColumn = false;
+let warnedNoColumn = false;
+async function hasAgentReadColumn(): Promise<boolean> {
+  if (agentReadColumn) return true;
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .query("SELECT COL_LENGTH('dbo.cases', 'agent_read_at') AS len");
+  agentReadColumn = result.recordset[0]?.len != null;
+  if (!agentReadColumn && !warnedNoColumn) {
+    warnedNoColumn = true;
+    console.warn('[cases] Run database/schema.sql to show unread customer messages to agents.');
+  }
+  return agentReadColumn;
+}
+
+// An agent has looked at the customer messages on this case.
+export async function markCaseReadByAgent(caseId: number): Promise<void> {
+  if (!(await hasAgentReadColumn())) return;
+  const pool = await getPool();
+  await pool
+    .request()
+    .input('id', sql.Int, caseId)
+    .query('UPDATE cases SET agent_read_at = SYSUTCDATETIME() WHERE id = @id');
+}
+
 export async function listAllCases(filter: {
   status?: string;
   severity?: string;
@@ -254,6 +282,13 @@ export async function listAllCases(filter: {
   assignee?: number | 'unassigned';
 }) {
   const pool = await getPool();
+  // unread_messages: customer messages no agent has read yet.
+  // last_customer_message_id: lets the dashboard notice a new message.
+  const unread = (await hasAgentReadColumn())
+    ? `(SELECT COUNT(*) FROM case_messages m
+        WHERE m.case_id = c.id AND m.sender_role = 'customer'
+          AND (c.agent_read_at IS NULL OR m.created_at > c.agent_read_at))`
+    : '0';
   const result = await pool
     .request()
     .input('status', sql.NVarChar(20), filter.status ?? null)
@@ -267,7 +302,10 @@ export async function listAllCases(filter: {
     .input('unassigned', sql.Bit, filter.assignee === 'unassigned')
     .query(
       `SELECT c.id, c.title, c.severity, c.status, c.category, c.created_at, c.assigned_to,
-              u.email AS customer_email, a.email AS assigned_email
+              u.email AS customer_email, a.email AS assigned_email,
+              ${unread} AS unread_messages,
+              (SELECT MAX(m.id) FROM case_messages m
+               WHERE m.case_id = c.id AND m.sender_role = 'customer') AS last_customer_message_id
        FROM cases c
        JOIN users u ON u.id = c.user_id
        LEFT JOIN users a ON a.id = c.assigned_to
@@ -488,6 +526,7 @@ export async function getCaseForEmail(caseId: number): Promise<{
   status: string;
   assignedEmail: string | null;
   customerEmail: string | null;
+  lastAgentEmail: string | null;
 } | null> {
   const pool = await getPool();
   const result = await pool
@@ -495,7 +534,12 @@ export async function getCaseForEmail(caseId: number): Promise<{
     .input('id', sql.Int, caseId)
     .query(
       `SELECT c.id, c.title, c.severity, c.category, c.status,
-              a.email AS assignedEmail, u.email AS customerEmail
+              a.email AS assignedEmail, u.email AS customerEmail,
+              -- the agent who last replied to the customer on this case
+              (SELECT TOP 1 ag.email FROM case_messages m
+               JOIN users ag ON ag.id = m.sender_id AND ag.role = 'agent'
+               WHERE m.case_id = c.id AND m.sender_role = 'agent'
+               ORDER BY m.id DESC) AS lastAgentEmail
        FROM cases c
        LEFT JOIN users a ON a.id = c.assigned_to AND a.role = 'agent'
        LEFT JOIN users u ON u.id = c.user_id AND u.role = 'customer'
@@ -504,12 +548,85 @@ export async function getCaseForEmail(caseId: number): Promise<{
   return result.recordset[0] ?? null;
 }
 
-export async function listAgentEmails(): Promise<string[]> {
+// ---------- Agent email settings: which emails each agent wants ----------
+
+export type AgentEmailKind = 'caseAssigned' | 'customerReply' | 'urgentUnassigned';
+export type AgentEmailSettings = Record<AgentEmailKind, boolean>;
+
+// The database column for each kind of email. Only these fixed names are ever
+// put into SQL text.
+const EMAIL_SETTING_COLUMNS: Record<AgentEmailKind, string> = {
+  caseAssigned: 'case_assigned',
+  customerReply: 'customer_reply',
+  urgentUnassigned: 'urgent_unassigned',
+};
+
+// An agent with no saved settings gets every email.
+export async function getAgentEmailSettings(userId: number): Promise<AgentEmailSettings> {
   const pool = await getPool();
   const result = await pool
     .request()
-    .query("SELECT email FROM users WHERE role = 'agent' ORDER BY email");
+    .input('userId', sql.Int, userId)
+    .query(
+      `SELECT case_assigned, customer_reply, urgent_unassigned
+       FROM agent_email_settings WHERE user_id = @userId`
+    );
+  const row = result.recordset[0];
+  return {
+    caseAssigned: row ? Boolean(row.case_assigned) : true,
+    customerReply: row ? Boolean(row.customer_reply) : true,
+    urgentUnassigned: row ? Boolean(row.urgent_unassigned) : true,
+  };
+}
+
+export async function setAgentEmailSettings(
+  userId: number,
+  s: AgentEmailSettings
+): Promise<void> {
+  const pool = await getPool();
+  await pool
+    .request()
+    .input('userId', sql.Int, userId)
+    .input('caseAssigned', sql.Bit, s.caseAssigned)
+    .input('customerReply', sql.Bit, s.customerReply)
+    .input('urgentUnassigned', sql.Bit, s.urgentUnassigned)
+    .query(
+      `UPDATE agent_email_settings
+       SET case_assigned = @caseAssigned, customer_reply = @customerReply,
+           urgent_unassigned = @urgentUnassigned
+       WHERE user_id = @userId;
+       IF @@ROWCOUNT = 0
+         INSERT INTO agent_email_settings (user_id, case_assigned, customer_reply, urgent_unassigned)
+         VALUES (@userId, @caseAssigned, @customerReply, @urgentUnassigned);`
+    );
+}
+
+// The agents who want this kind of email.
+export async function listAgentEmails(kind: AgentEmailKind): Promise<string[]> {
+  const column = EMAIL_SETTING_COLUMNS[kind];
+  const pool = await getPool();
+  const result = await pool.request().query(
+    `SELECT u.email FROM users u
+     LEFT JOIN agent_email_settings s ON s.user_id = u.id
+     WHERE u.role = 'agent' AND COALESCE(s.${column}, 1) = 1
+     ORDER BY u.email`
+  );
   return result.recordset.map((r: { email: string }) => r.email);
+}
+
+// Whether the agent with this email wants this kind of email.
+export async function agentWantsEmail(email: string, kind: AgentEmailKind): Promise<boolean> {
+  const column = EMAIL_SETTING_COLUMNS[kind];
+  const pool = await getPool();
+  const result = await pool
+    .request()
+    .input('email', sql.NVarChar(255), email)
+    .query(
+      `SELECT COALESCE(s.${column}, 1) AS wanted FROM users u
+       LEFT JOIN agent_email_settings s ON s.user_id = u.id
+       WHERE u.email = @email AND u.role = 'agent'`
+    );
+  return Boolean(result.recordset[0]?.wanted);
 }
 
 // Who a case is assigned to right now (null = nobody). Undefined if the case

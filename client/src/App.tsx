@@ -25,6 +25,8 @@ export default function App() {
   const [view, setView] = useState<
     'chat' | 'agent' | 'mycases' | 'kb' | 'insights'
   >('chat');
+  // The case My cases should open on (from a "new reply" pop-up in the chat).
+  const [focusCaseId, setFocusCaseId] = useState<number | null>(null);
 
   // Ask the server whether the logged-in user is an agent. Agents start on
   // their dashboard; customers start on the chat, or on their cases if they
@@ -97,7 +99,19 @@ export default function App() {
           onLogout={handleLogout}
           isAgent={isAgent}
           onOpenAgent={() => setView('agent')}
-          onOpenMyCases={isAgent ? undefined : () => setView('mycases')}
+          onOpenMyCases={
+            isAgent
+              ? undefined
+              : () => {
+                  setFocusCaseId(null);
+                  setView('mycases');
+                }
+          }
+          onOpenCase={(caseId) => {
+            setFocusCaseId(caseId);
+            setView('mycases');
+          }}
+          active={shown === 'chat'}
         />
       </div>
 
@@ -131,6 +145,7 @@ export default function App() {
       {shown === 'mycases' && (
         <MyCases
           token={token}
+          initialOpenId={focusCaseId}
           onBack={() => setView('chat')}
           onLogout={handleLogout}
         />

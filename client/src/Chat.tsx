@@ -27,13 +27,16 @@ import { speak, speechOutputSupported, stopSpeaking } from './speech';
 import ThemeToggle from './ThemeToggle';
 import ConsoleLogo from './ConsoleLogo';
 import { HEADER_BUTTON } from './ui';
+import ToastStack from './Toasts';
+import { useToasts } from './useToasts';
+import { findIncreases, useTitleCount } from './useTitleCount';
 
 // The server accepts messages of up to 4000 characters.
 const MAX_MESSAGE_LENGTH = 4000;
 // The message box grows with the text up to this height, then scrolls.
 const MAX_INPUT_HEIGHT = 240;
 // How often to check for new agent replies on the customer's cases.
-const UNREAD_CHECK_MS = 20000;
+const UNREAD_CHECK_MS = 10000;
 
 const SUGGESTIONS = [
   { icon: '🔐', text: 'Our agents cannot log in' },
@@ -51,6 +54,10 @@ type Props = {
   isAgent?: boolean;
   onOpenAgent?: () => void;
   onOpenMyCases?: () => void;
+  // Opens My cases on one case (from a "new reply" pop-up).
+  onOpenCase?: (caseId: number) => void;
+  // False while another screen is shown (the chat stays mounted, hidden).
+  active?: boolean;
 };
 
 export default function Chat({
@@ -59,6 +66,8 @@ export default function Chat({
   isAgent,
   onOpenAgent,
   onOpenMyCases,
+  onOpenCase,
+  active = true,
 }: Props) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -128,7 +137,16 @@ export default function Chat({
   }, [token]);
 
   // Customers: count agent replies they have not read yet, for the badge on
-  // the My cases button. Checked every 20 seconds while the tab is visible.
+  // the My cases button and the browser tab. Checked every 10 seconds while
+  // the tab is visible, and straight away when coming back to the chat. A new
+  // reply also shows a pop-up while the chat is on screen (My cases shows its
+  // own).
+  const { toasts, push: pushToast, dismiss: dismissToast } = useToasts();
+  const seenUnread = useRef(new Map<number, number>());
+  const openCaseRef = useRef(onOpenCase);
+  useEffect(() => {
+    openCaseRef.current = onOpenCase;
+  });
   useEffect(() => {
     if (isAgent) return;
     let cancelled = false;
@@ -136,10 +154,20 @@ export default function Chat({
       if (document.visibilityState !== 'visible') return;
       listMyCases(token)
         .then((cases) => {
-          if (!cancelled) {
-            setUnreadReplies(
-              cases.reduce((sum, c) => sum + (c.unread_replies ?? 0), 0)
-            );
+          if (cancelled) return;
+          setUnreadReplies(cases.reduce((sum, c) => sum + (c.unread_replies ?? 0), 0));
+          const replied = findIncreases(
+            seenUnread.current,
+            cases.map((c) => [c.id, c.unread_replies ?? 0])
+          );
+          if (!active) return;
+          for (const id of replied) {
+            const c = cases.find((x) => x.id === id)!;
+            pushToast({
+              title: `💬 Support replied on case #${c.id}`,
+              body: c.title,
+              onOpen: () => openCaseRef.current?.(c.id),
+            });
           }
         })
         .catch(() => {});
@@ -152,7 +180,9 @@ export default function Chat({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [token, isAgent]);
+  }, [token, isAgent, active, pushToast]);
+
+  useTitleCount(isAgent ? 0 : unreadReplies);
 
   // Stops showing a reply that is still streaming (used when switching chats).
   function abandonReply() {
@@ -715,6 +745,8 @@ export default function Chat({
           </div>
         </form>
       </div>
+
+      {active && <ToastStack toasts={toasts} onDismiss={dismissToast} />}
     </div>
   );
 }

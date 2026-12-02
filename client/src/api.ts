@@ -175,6 +175,10 @@ export type AgentCaseSummary = {
   customer_email: string;
   assigned_email: string | null;
   category: CaseCategory;
+  // Customer messages no agent has read yet (only in the case list).
+  unread_messages?: number;
+  // The newest customer message, so the dashboard notices a new one.
+  last_customer_message_id?: number | null;
 };
 
 export type AgentCaseDetail = {
@@ -500,6 +504,26 @@ export function setSkills(token: string, categories: CaseCategory[]) {
   return request<Skills>(
     '/agent/skills',
     { method: 'PUT', body: JSON.stringify({ categories }) },
+    token
+  );
+}
+
+// ---------- Agent email settings ----------
+
+export type EmailSettings = {
+  caseAssigned: boolean;
+  customerReply: boolean;
+  urgentUnassigned: boolean;
+};
+
+export function getEmailSettings(token: string) {
+  return request<EmailSettings>('/agent/email-settings', {}, token);
+}
+
+export function setEmailSettings(token: string, settings: EmailSettings) {
+  return request<EmailSettings>(
+    '/agent/email-settings',
+    { method: 'PUT', body: JSON.stringify(settings) },
     token
   );
 }

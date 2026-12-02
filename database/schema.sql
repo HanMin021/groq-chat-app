@@ -117,6 +117,15 @@ IF COL_LENGTH(N'dbo.cases', N'customer_read_at') IS NULL
   ALTER TABLE dbo.cases ADD customer_read_at DATETIME2 NULL;
 GO
 
+/* ---------- when an agent last read the customer's messages (added later) ---------- */
+IF COL_LENGTH(N'dbo.cases', N'agent_read_at') IS NULL
+BEGIN
+  ALTER TABLE dbo.cases ADD agent_read_at DATETIME2 NULL;
+  -- Existing cases count as read, so old messages are not shown as new.
+  EXEC(N'UPDATE dbo.cases SET agent_read_at = SYSUTCDATETIME()');
+END
+GO
+
 /* ---------- the case categories each agent handles ---------- */
 IF OBJECT_ID(N'dbo.agent_skills', N'U') IS NULL
 CREATE TABLE dbo.agent_skills (
@@ -124,6 +133,47 @@ CREATE TABLE dbo.agent_skills (
   category NVARCHAR(40) NOT NULL
            CHECK (category IN ('login', 'audio', 'routing', 'reports', 'upgrades', 'licences', 'other')),
   PRIMARY KEY (user_id, category)
+);
+GO
+
+/* ---------- which emails each agent wants (no row = all of them) ---------- */
+IF OBJECT_ID(N'dbo.agent_email_settings', N'U') IS NULL
+CREATE TABLE dbo.agent_email_settings (
+  user_id           INT NOT NULL PRIMARY KEY REFERENCES dbo.users(id) ON DELETE CASCADE,
+  case_assigned     BIT NOT NULL DEFAULT 1,
+  customer_reply    BIT NOT NULL DEFAULT 1,
+  urgent_unassigned BIT NOT NULL DEFAULT 1
+);
+GO
+
+/* ---------- emails that failed to send, waiting to be tried again ---------- */
+IF OBJECT_ID(N'dbo.email_outbox', N'U') IS NULL
+CREATE TABLE dbo.email_outbox (
+  id              INT IDENTITY(1,1) PRIMARY KEY,
+  to_address      NVARCHAR(255) NOT NULL,
+  subject         NVARCHAR(400) NOT NULL,
+  text_body       NVARCHAR(MAX) NOT NULL,
+  html_body       NVARCHAR(MAX) NOT NULL,
+  reply_to        NVARCHAR(255) NULL,
+  attempts        INT NOT NULL DEFAULT 1,
+  -- waiting = will be tried again at next_attempt_at; sent; failed = gave up
+  status          NVARCHAR(20) NOT NULL DEFAULT 'waiting'
+                  CHECK (status IN ('waiting', 'sent', 'failed')),
+  next_attempt_at DATETIME2 NOT NULL,
+  last_error      NVARCHAR(1000) NULL,
+  created_at      DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  sent_at         DATETIME2 NULL
+);
+GO
+
+/* ---------- customer emails already added to a case (so none is added twice) ---------- */
+IF OBJECT_ID(N'dbo.inbound_emails', N'U') IS NULL
+CREATE TABLE dbo.inbound_emails (
+  message_id  NVARCHAR(400) NOT NULL PRIMARY KEY,
+  case_id     INT NULL,
+  -- added = became a case message; anything else is why it was skipped
+  result      NVARCHAR(40) NOT NULL,
+  received_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
 );
 GO
 

@@ -31,11 +31,14 @@ import {
   parseNewCase,
   isCategory,
   markCaseRead,
+  markCaseReadByAgent,
   setCaseCategory,
   findSimilarOpenCases,
   getAgentSkills,
   setAgentSkills,
   listTeamSkills,
+  getAgentEmailSettings,
+  setAgentEmailSettings,
   getCaseAssignee,
   caseFormReason,
   CASE_FORM_TOOL,
@@ -56,6 +59,9 @@ import {
   updateArticle,
 } from './kb.js';
 import { getUserProfile } from './users.js';
+import { retryDueEmails } from './notify.js';
+import { checkInbox, inboundSettings } from './inbound.js';
+import { inboundAddress } from './replyAddress.js';
 import {
   setMessageFeedback,
   rateCase,
@@ -103,6 +109,7 @@ import {
   insightsQuerySchema,
   similarCasesSchema,
   skillsSchema,
+  emailSettingsSchema,
   renameConversationSchema,
   validationMessage,
 } from './validation.js';
@@ -1028,6 +1035,32 @@ app.put('/agent/skills', requireAuth, requireAgent, async (req, res) => {
   }
 });
 
+// ---------- Agent: email settings (which emails each agent gets) ----------
+
+app.get('/agent/email-settings', requireAuth, requireAgent, async (_req, res) => {
+  try {
+    res.json(await getAgentEmailSettings(res.locals.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load email settings' });
+  }
+});
+
+app.put('/agent/email-settings', requireAuth, requireAgent, async (req, res) => {
+  const parsed = emailSettingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    await setAgentEmailSettings(res.locals.userId, parsed.data);
+    res.json(await getAgentEmailSettings(res.locals.userId));
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to save email settings' });
+  }
+});
+
 // ---------- Agent: supervisor dashboard ----------
 
 app.get('/agent/insights', requireAuth, requireAgent, async (req, res) => {
@@ -1139,7 +1172,10 @@ app.get(
         res.status(404).json({ error: 'Case not found' });
         return;
       }
-      res.json(await listCaseMessages(idResult.data));
+      const messages = await listCaseMessages(idResult.data);
+      // An agent is looking at the messages, so they are no longer new.
+      await markCaseReadByAgent(idResult.data);
+      res.json(messages);
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to load messages' });
@@ -1183,6 +1219,8 @@ app.post(
         'agent',
         parsed.data.body
       );
+      // Replying means the agent has read what the customer wrote.
+      await markCaseReadByAgent(idResult.data);
       res.status(201).json(await listCaseMessages(idResult.data));
       // Tell the customer (at most one email per case every 10 minutes).
       notifyAgentReply(idResult.data);
@@ -1196,3 +1234,17 @@ app.post(
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
 });
+
+// ---------- Background jobs, every minute ----------
+
+// Emails that failed to send are tried again (they wait in email_outbox).
+setInterval(() => {
+  retryDueEmails().catch((err) => console.error('[email] Retry run failed:', err));
+}, 60 * 1000);
+
+// Customers' email replies are added to their cases (when turned on in .env).
+if (inboundSettings().enabled) {
+  console.log(`[inbound] Replying by email is on: checking ${inboundAddress()} every minute.`);
+  void checkInbox();
+  setInterval(() => void checkInbox(), 60 * 1000);
+}
