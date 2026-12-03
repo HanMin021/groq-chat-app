@@ -1,10 +1,27 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import { login, register } from './api';
+import { ForgotPassword, ResetPassword } from './PasswordHelp';
 
-type Props = { onAuthenticated: (token: string) => void };
+type Props = {
+  onAuthenticated: (token: string) => void;
+  // The secret from a password reset link (…/?reset=…), if the page was
+  // opened from one.
+  resetSecret?: string | null;
+  // Leaves the reset page (back to the normal login).
+  onLeaveReset?: () => void;
+};
 
-export default function AuthForm({ onAuthenticated }: Props) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+type Mode = 'login' | 'register' | 'forgot' | 'reset';
+
+const TITLES: Record<Mode, [string, string]> = {
+  login: ['Welcome back', 'Log in to continue with your AI support assistant.'],
+  register: ['Create your account', 'Sign up to get instant answers and open support cases.'],
+  forgot: ['Forgot your password?', 'No problem: we will email you a link to choose a new one.'],
+  reset: ['Choose a new password', 'Then you are logged in straight away.'],
+};
+
+export default function AuthForm({ onAuthenticated, resetSecret, onLeaveReset }: Props) {
+  const [mode, setMode] = useState<Mode>(resetSecret ? 'reset' : 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -29,7 +46,8 @@ export default function AuthForm({ onAuthenticated }: Props) {
     }
   }
 
-  function switchMode(next: 'login' | 'register') {
+  function switchMode(next: Mode) {
+    if (mode === 'reset') onLeaveReset?.();
     setMode(next);
     setError('');
   }
@@ -86,17 +104,22 @@ export default function AuthForm({ onAuthenticated }: Props) {
             Avaya Support
           </p>
           <h1 className="mt-2 bg-gradient-to-r from-white via-cyan-100 to-violet-200 bg-clip-text text-3xl font-bold tracking-tight text-transparent">
-            {isLogin ? 'Welcome back' : 'Create your account'}
+            {TITLES[mode][0]}
           </h1>
-          <p className="mt-2 text-sm text-slate-400">
-            {isLogin
-              ? 'Log in to continue with your AI support assistant.'
-              : 'Sign up to get instant answers and open support cases.'}
-          </p>
+          <p className="mt-2 text-sm text-slate-400">{TITLES[mode][1]}</p>
         </div>
 
         {/* Card with a rotating glowing border */}
         <div className="auth-card-border rounded-3xl p-px shadow-[0_0_80px_-20px_rgba(34,211,238,0.5)]">
+          {mode === 'forgot' ? (
+            <ForgotPassword initialEmail={email} onBack={() => switchMode('login')} />
+          ) : mode === 'reset' && resetSecret ? (
+            <ResetPassword
+              secret={resetSecret}
+              onDone={onAuthenticated}
+              onAskAgain={() => switchMode('forgot')}
+            />
+          ) : (
           <form
             onSubmit={handleSubmit}
             className="space-y-5 rounded-3xl bg-slate-950/85 p-7 backdrop-blur-xl sm:p-8"
@@ -209,6 +232,18 @@ export default function AuthForm({ onAuthenticated }: Props) {
                 <p className="text-xs text-amber-300">Caps Lock is on.</p>
               )}
 
+              {isLogin && (
+                <p className="text-right">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot')}
+                    className="text-xs font-medium text-cyan-300 transition hover:text-cyan-200 hover:underline"
+                  >
+                    Forgot password?
+                  </button>
+                </p>
+              )}
+
               {!isLogin && password.length > 0 && (
                 <div className="space-y-1 pt-1">
                   <div className="h-1 overflow-hidden rounded-full bg-white/10">
@@ -261,6 +296,7 @@ export default function AuthForm({ onAuthenticated }: Props) {
               </button>
             </p>
           </form>
+          )}
         </div>
 
         {/* What the assistant offers */}

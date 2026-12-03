@@ -6,6 +6,7 @@ import {
   caseUpdateSchema,
   likeContains,
   savedReplySchema,
+  sendCaseMessageSchema,
   chatSchema,
   idSchema,
   kbArticleSchema,
@@ -236,5 +237,20 @@ describe('savedReplySchema', () => {
     });
     expect(savedReplySchema.safeParse({ title: '', body: 'x' }).success).toBe(false);
     expect(savedReplySchema.safeParse({ title: 'x', body: 'y'.repeat(2001) }).success).toBe(false);
+  });
+});
+
+describe('sendCaseMessageSchema', () => {
+  it('accepts text, files, or both', () => {
+    expect(sendCaseMessageSchema.parse({ body: ' hi ' })).toEqual({ body: 'hi', attachmentIds: [] });
+    expect(sendCaseMessageSchema.parse({ attachmentIds: [3] })).toEqual({ body: '', attachmentIds: [3] });
+  });
+
+  it('refuses a message with neither', () => {
+    expect(sendCaseMessageSchema.safeParse({ body: '  ' }).success).toBe(false);
+  });
+
+  it('allows at most 5 files', () => {
+    expect(sendCaseMessageSchema.safeParse({ body: 'x', attachmentIds: [1, 2, 3, 4, 5, 6] }).success).toBe(false);
   });
 });

@@ -13,6 +13,7 @@ import {
   type CaseStatus,
 } from './api';
 import CaseConversation from './CaseConversation';
+import CaseHistory from './CaseHistory';
 import { onLiveEvent } from './live';
 import CaseSummary from './CaseSummary';
 import Stars from './Stars';
@@ -27,7 +28,7 @@ type Props = {
   startOnMessages?: boolean;
 };
 
-type Tab = 'overview' | 'messages' | 'chatbot' | 'notes';
+type Tab = 'overview' | 'messages' | 'chatbot' | 'notes' | 'history';
 
 const STATUSES: CaseStatus[] = ['open', 'in_progress', 'resolved', 'closed'];
 
@@ -230,6 +231,7 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
     { id: 'messages', icon: '💬', label: 'Customer messages', count: messageCount },
     { id: 'chatbot', icon: '🤖', label: 'Chatbot history', count: detail.messages.length },
     { id: 'notes', icon: '🔒', label: 'Internal notes', count: notes.length },
+    { id: 'history', icon: '🕓', label: 'History', count: null },
   ];
 
   return (
@@ -561,6 +563,20 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
               })}
             </ol>
           )}
+        </div>
+
+        {/* History */}
+        <div
+          role="tabpanel"
+          id="panel-history"
+          aria-labelledby="tab-history"
+          hidden={tab !== 'history'}
+          className="p-4 sm:p-5"
+        >
+          <TabIntro dot="bg-slate-400">
+            Everything that happened on this case, newest first.
+          </TabIntro>
+          <CaseHistory token={token} caseId={caseId} active={tab === 'history'} />
         </div>
 
         {/* Internal notes */}

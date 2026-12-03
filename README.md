@@ -16,6 +16,9 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Thumbs up or down on each answer, and a 1-5 star rating once a case is resolved.
 - A badge on "My cases" when an agent replies, and a warning before submitting a case that looks like one already open.
 - Rename chats, and a phone-friendly layout (the chat list opens as a drawer).
+- Attach files to case messages (screenshots, PDFs, logs, Word and Excel files, up to 5 MB each and 5 at a time): pick, paste or drop them. Files attached to an email reply are added too.
+- "Forgot password?": a one-time link by email, valid for 30 minutes.
+- See when a support agent is typing a reply.
 - Light and dark theme.
 
 ### For support agents
@@ -24,7 +27,10 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - AI summary at the top of each case (problem, impact, what has been tried, next step).
 - AI-suggested reply to the customer, grounded in the knowledge base. The agent edits it and presses Send; nothing is sent automatically.
 - Change a case's status and assign it to an agent.
-- Internal notes that customers can never see.
+- Internal notes that customers can never see; a note another agent adds shows up at once.
+- History tab on each case: who opened it, status, category and assignment changes, replies, notes, files and the rating, with times.
+- Automatic translation: a customer message in another language (Malay, Chinese...) shows an English machine translation, and the agent can translate their reply into the customer's language before sending. Customers only see the reply in their language.
+- Saved replies shared by all agents, search across cases (messages, notes, emails, #id) and a date filter.
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
 - Cases have a category (login, audio, routing, reports, upgrades, licences, other). Each agent picks the categories they handle under "My skills", and a new case is assigned to the matching agent with the fewest open cases.
@@ -38,7 +44,9 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Roles (customer or agent) enforced on the server, not just on screen.
 - Every request validated with Zod; rate limits on login, sign-up, chat and messages; security headers with helmet; configurable CORS; the server refuses to start with a weak login secret.
 - Customers never receive agent email addresses.
-- 94 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- Attached files: only allowed types, checked by their content (not just their name), always downloaded rather than opened as a web page, and visible only to agents and the case's customer.
+- Password reset links are stored only as a hash, work once and expire; the "forgot password" answer is the same whether or not the email has an account.
+- 182 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 

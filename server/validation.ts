@@ -262,3 +262,44 @@ export function caseNumberIn(text: string): number | null {
   const match = /^#?(\d{1,9})$/.exec(text.trim());
   return match ? Number(match[1]) : null;
 }
+
+// ---------- Forgot password ----------
+
+export const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().min(1, 'Please enter your email.').max(254),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(20, 'This reset link is not valid.').max(200, 'This reset link is not valid.'),
+  // The same rules as when signing up.
+  password: registerSchema.shape.password,
+});
+
+// ---------- Messages with files and translations ----------
+
+export const MAX_ATTACHMENTS = 5;
+
+// A message needs text, a file, or both.
+export const sendCaseMessageSchema = z
+  .object({
+    body: z.string().trim().max(2000, 'A message can be up to 2000 characters.').default(''),
+    attachmentIds: z
+      .array(z.number().int().positive())
+      .max(MAX_ATTACHMENTS, `Up to ${MAX_ATTACHMENTS} files can be sent at once.`)
+      .default([]),
+    // Agents only: the reply was translated from this English text.
+    translation: z
+      .object({
+        language: z.string().trim().min(1).max(40),
+        english: z.string().trim().min(1).max(2000),
+      })
+      .optional(),
+  })
+  .refine((m) => m.body !== '' || m.attachmentIds.length > 0, {
+    message: 'Please write a message.',
+  });
+
+export const translateReplySchema = z.object({
+  text: z.string().trim().min(1, 'Write your reply first.').max(2000, 'A message can be up to 2000 characters.'),
+  language: z.string().trim().min(1).max(40),
+});

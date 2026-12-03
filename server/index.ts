@@ -107,7 +107,6 @@ import {
   caseUpdateSchema,
   noteSchema,
   idSchema,
-  caseMessageSchema,
   kbArticleSchema,
   kbUpdateSchema,
   messageFeedbackSchema,
@@ -120,8 +119,28 @@ import {
   savedReplySchema,
   caseSearchSchema,
   CREATED_WITHIN_DAYS,
+  sendCaseMessageSchema,
+  translateReplySchema,
   validationMessage,
 } from './validation.js';
+import {
+  MAX_FILES_PER_MESSAGE,
+  MAX_FILE_BYTES,
+  attachToMessage,
+  checkFile,
+  countUnsent,
+  deleteUnsent,
+  downloadHeader,
+  getAttachment,
+  saveUnsentAttachment,
+  unsentBelongTo,
+} from './attachments.js';
+import { getCaseHistory, logCaseEvent } from './history.js';
+import {
+  translateCustomerMessage,
+  translateReply,
+  translateUncheckedMessages,
+} from './translate.js';
 import {
   listSavedReplies,
   addSavedReply,
@@ -209,6 +228,17 @@ const agentAiLimiter = rateLimit({
 
 app.use('/auth/login', loginLimiter);
 app.use('/auth/register', registerLimiter);
+// Forgot / reset password: a few tries per address, against guessing and
+// against flooding someone's inbox.
+const passwordResetLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'Too many tries. Please wait 15 minutes and try again.' },
+});
+app.use('/auth/forgot-password', passwordResetLimiter);
+app.use('/auth/reset-password', passwordResetLimiter);
 app.use('/auth', authRouter);
 
 // Instant updates for the open screens (see live.ts).
@@ -543,6 +573,13 @@ app.post('/cases', requireAuth, async (req, res) => {
     res.status(201).json({ caseNumber: created.id });
     void announceCaseChange(created.id);
 
+    // Automatic assignment goes in the case history (no person did it).
+    if (created.assignedTo !== null) {
+      void getCaseDetail(created.id)
+        .then((d) => logCaseEvent(created.id, null, 'assigned', d?.case.assigned_email ?? null))
+        .catch(() => {});
+    }
+
     // Emails go out in the background, after the customer has their answer.
     if (created.assignedTo !== null) {
       notifyCaseAssigned(created.id);
@@ -682,6 +719,7 @@ app.post('/cases/:id/rating', requireAuth, feedbackLimiter, async (req, res) => 
       return;
     }
     res.status(201).json(await listCasesForUser(res.locals.userId));
+    void logCaseEvent(idResult.data, res.locals.userId, 'rated', String(parsed.data.rating));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to save rating' });
@@ -723,11 +761,12 @@ app.post(
       res.status(404).json({ error: 'Case not found' });
       return;
     }
-    const parsed = caseMessageSchema.safeParse(req.body);
+    const parsed = sendCaseMessageSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: validationMessage(parsed.error) });
       return;
     }
+    const { body, attachmentIds } = parsed.data;
     try {
       const info = await getCaseOwnerAndStatus(idResult.data);
       if (!info || info.userId !== res.locals.userId) {
@@ -740,13 +779,23 @@ app.post(
         });
         return;
       }
-      await addCaseMessage(
+      if (!(await unsentBelongTo(attachmentIds, idResult.data, res.locals.userId))) {
+        res.status(400).json({ error: 'A file could not be found. Please attach it again.' });
+        return;
+      }
+      const messageId = await addCaseMessage(
         idResult.data,
         res.locals.userId,
         'customer',
-        parsed.data.body
+        body
       );
-      res.status(201).json(await listCaseMessages(idResult.data));
+      if (messageId !== null) {
+        await attachToMessage(attachmentIds, messageId, idResult.data, res.locals.userId);
+        // Agents get an English version if it is in another language.
+        translateCustomerMessage(messageId, idResult.data, body);
+      }
+      // Without agents' email addresses, like GET /cases/:id/messages.
+      res.status(201).json(forCustomer(await listCaseMessages(idResult.data)));
       void announceCaseChange(idResult.data);
       // Tell the assigned agent (at most one email per case every 10 minutes).
       notifyCustomerReply(idResult.data);
@@ -868,6 +917,9 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
     // Remembered so the customer is only emailed when the status really changes.
     const previousStatus =
       status !== undefined ? (await getCaseOwnerAndStatus(id))?.status : undefined;
+    // For the case history.
+    const previousCategory =
+      category !== undefined ? (await getCaseDetail(id))?.case.category : undefined;
     if (status !== undefined && !(await setCaseStatus(id, status))) {
       res.status(404).json({ error: 'Case not found' });
       return;
@@ -884,8 +936,21 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
         .json({ error: 'Case not found, or that user is not an agent' });
       return;
     }
-    res.json(await getCaseDetail(id));
+    const updated = await getCaseDetail(id);
+    res.json(updated);
     void announceCaseChange(id);
+
+    // Case history: only what really changed.
+    const actor = res.locals.userId as number;
+    if (status !== undefined && previousStatus !== undefined && status !== previousStatus) {
+      void logCaseEvent(id, actor, 'status', `${previousStatus}>${status}`);
+    }
+    if (category !== undefined && previousCategory !== undefined && category !== previousCategory) {
+      void logCaseEvent(id, actor, 'category', `${previousCategory}>${category}`);
+    }
+    if (assignedTo !== undefined && assignedTo !== previousAssignee) {
+      void logCaseEvent(id, actor, 'assigned', updated?.case.assigned_email ?? null);
+    }
 
     // Email the new assignee, unless they assigned the case to themselves
     // or it was already theirs.
@@ -955,6 +1020,222 @@ app.post(
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to save note' });
+    }
+  }
+);
+
+// ---------- Files attached to case messages ----------
+
+// Who may see a case's files: every agent, and the customer who owns it.
+async function mayUseCase(
+  userId: number,
+  caseId: number
+): Promise<{ allowed: boolean; status?: string; isAgent: boolean }> {
+  const [info, profile] = await Promise.all([
+    getCaseOwnerAndStatus(caseId),
+    getUserProfile(userId),
+  ]);
+  const isAgent = profile?.role === 'agent';
+  if (!info) return { allowed: false, isAgent };
+  return { allowed: isAgent || info.userId === userId, status: info.status, isAgent };
+}
+
+const uploadLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many files at once. Please wait a moment.' },
+});
+
+// Uploads one file (the request body is the file itself; its name is in the
+// X-File-Name header). It is sent later, with a message.
+app.post(
+  '/cases/:id/attachments',
+  requireAuth,
+  uploadLimiter,
+  express.raw({ type: () => true, limit: MAX_FILE_BYTES + 1024 }),
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    const caseId = idResult.data;
+    const userId = res.locals.userId as number;
+    let name = '';
+    try {
+      name = decodeURIComponent(String(req.headers['x-file-name'] ?? ''));
+    } catch {
+      name = '';
+    }
+    const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const check = checkFile(name, data);
+    if (!check.ok) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+    try {
+      const access = await mayUseCase(userId, caseId);
+      if (!access.allowed) {
+        res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      if (access.status === 'closed') {
+        res.status(409).json({ error: 'This case is closed, so files cannot be added.' });
+        return;
+      }
+      if ((await countUnsent(caseId, userId)) >= MAX_FILES_PER_MESSAGE) {
+        res.status(400).json({ error: `Up to ${MAX_FILES_PER_MESSAGE} files can be sent at once.` });
+        return;
+      }
+      res
+        .status(201)
+        .json(await saveUnsentAttachment(caseId, userId, check.fileName, check.contentType, data));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Could not upload the file' });
+    }
+  }
+);
+
+// Removes a file that was uploaded but not sent yet.
+app.delete('/attachments/:id', requireAuth, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'File not found' });
+    return;
+  }
+  try {
+    if (!(await deleteUnsent(idResult.data, res.locals.userId))) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    res.status(204).end();
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not remove the file' });
+  }
+});
+
+// Downloads a file. Always as a download (never shown as a web page), so a
+// file cannot run anything in the website.
+app.get('/attachments/:id', requireAuth, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'File not found' });
+    return;
+  }
+  const userId = res.locals.userId as number;
+  try {
+    const file = await getAttachment(idResult.data);
+    // Unsent files only for the person who uploaded them.
+    if (!file || (file.message_id === null && file.uploaded_by !== userId)) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    const access = await mayUseCase(userId, file.case_id);
+    if (!access.allowed) {
+      res.status(404).json({ error: 'File not found' });
+      return;
+    }
+    res.set({
+      'Content-Type': file.content_type,
+      'Content-Disposition': downloadHeader(file.file_name),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=3600',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    });
+    res.send(file.data);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not load the file' });
+  }
+});
+
+// ---------- Agent: case history ----------
+
+app.get('/agent/cases/:id/history', requireAuth, requireAgent, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  try {
+    const history = await getCaseHistory(idResult.data);
+    if (history.length === 0) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    res.json(history);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load the history' });
+  }
+});
+
+// ---------- Agent: translation ----------
+
+const translateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many translations. Please wait a moment.' },
+});
+
+// Translates the agent's reply into the customer's language. Nothing is
+// sent: the agent checks the translation and presses Send.
+app.post(
+  '/agent/cases/:id/translate-reply',
+  requireAuth,
+  requireAgent,
+  translateLimiter,
+  async (req, res) => {
+    const parsed = translateReplySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: validationMessage(parsed.error) });
+      return;
+    }
+    try {
+      const translated = await translateReply(parsed.data.text, parsed.data.language);
+      if (!translated) {
+        res.status(502).json({ error: 'The translation did not work. Please try again.' });
+        return;
+      }
+      res.json({ translated });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Could not translate the reply' });
+    }
+  }
+);
+
+// Checks the language of older customer messages that were never checked,
+// then returns the messages.
+app.post(
+  '/agent/cases/:id/translate-messages',
+  requireAuth,
+  requireAgent,
+  translateLimiter,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    try {
+      if (!(await getCaseOwnerAndStatus(idResult.data))) {
+        res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      await translateUncheckedMessages(idResult.data);
+      res.json(await listCaseMessages(idResult.data));
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Could not translate the messages' });
     }
   }
 );
@@ -1406,11 +1687,12 @@ app.post(
       res.status(404).json({ error: 'Case not found' });
       return;
     }
-    const parsed = caseMessageSchema.safeParse(req.body);
+    const parsed = sendCaseMessageSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: validationMessage(parsed.error) });
       return;
     }
+    const { body, attachmentIds, translation } = parsed.data;
     try {
       const info = await getCaseOwnerAndStatus(idResult.data);
       if (!info) {
@@ -1425,12 +1707,21 @@ app.post(
         });
         return;
       }
-      await addCaseMessage(
+      if (!(await unsentBelongTo(attachmentIds, idResult.data, res.locals.userId))) {
+        res.status(400).json({ error: 'A file could not be found. Please attach it again.' });
+        return;
+      }
+      const messageId = await addCaseMessage(
         idResult.data,
         res.locals.userId,
         'agent',
-        parsed.data.body
+        body,
+        // Translated replies keep the agent's English, for other agents.
+        translation && body ? translation : undefined
       );
+      if (messageId !== null) {
+        await attachToMessage(attachmentIds, messageId, idResult.data, res.locals.userId);
+      }
       // Replying means the agent has read what the customer wrote.
       await markCaseReadByAgent(idResult.data);
       res.status(201).json(await listCaseMessages(idResult.data));
@@ -1441,6 +1732,31 @@ app.post(
       console.error(err);
       res.status(500).json({ error: 'Failed to send message' });
     }
+  }
+);
+
+// Errors from reading a request body (too large, broken JSON) get a short
+// JSON answer instead of Express's HTML error page.
+app.use(
+  (
+    err: { type?: string; status?: number },
+    _req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    if (res.headersSent) return next(err);
+    if (err.type === 'entity.too.large') {
+      res.status(413).json({ error: 'A file can be up to 5 MB.' });
+      return;
+    }
+    if (err.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'The request could not be read.' });
+      return;
+    }
+    console.error(err);
+    res.status(err.status && err.status >= 400 && err.status < 600 ? err.status : 500).json({
+      error: 'Something went wrong',
+    });
   }
 );
 

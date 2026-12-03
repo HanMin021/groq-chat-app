@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { handleInboundEmail, MAX_REPLY_LENGTH, type InboundDeps, type InboundEmail } from './inbound.js';
+import { acceptedFiles, handleInboundEmail, MAX_REPLY_LENGTH, type InboundDeps, type InboundEmail } from './inbound.js';
 import { retryWait, MAX_ATTEMPTS } from './outbox.js';
 import {
   caseFromReference,
@@ -215,5 +215,51 @@ describe('handling a reply email', () => {
   it('shortens a very long reply to the message limit', async () => {
     await handleInboundEmail(reply({ text: 'a'.repeat(5000) }), deps);
     expect(added[0]!.body).toHaveLength(MAX_REPLY_LENGTH);
+  });
+});
+
+describe('files attached to email replies', () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]);
+
+  it('keeps allowed files and leaves out signature pictures and unsafe files', () => {
+    const files = acceptedFiles([
+      { fileName: 'screen.png', data: png, inline: false },
+      { fileName: 'logo.png', data: png, inline: true },
+      { fileName: 'virus.exe', data: Buffer.from('MZ'), inline: false },
+    ]);
+    expect(files.map((f) => f.fileName)).toEqual(['screen.png']);
+    expect(files[0]!.contentType).toBe('image/png');
+  });
+
+  it('keeps at most 5 files', () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({ fileName: `${i}.txt`, data: Buffer.from('x'), inline: false }));
+    expect(acceptedFiles(many)).toHaveLength(5);
+  });
+
+  it('adds a reply that has only a file', async () => {
+    const added: { body: string; files: number }[] = [];
+    const deps: InboundDeps = {
+      alreadyHandled: async () => false,
+      record: async () => {},
+      getCase: async () => ({ customerId: 2, customerEmail: 'me+customer2@gmail.com', status: 'open' }),
+      addMessage: async (_c, _u, body, files) => {
+        added.push({ body, files: files.length });
+      },
+      notifyAgent: () => {},
+    };
+    const result = await handleInboundEmail(
+      {
+        messageId: '<file-only@mail>',
+        from: 'me@gmail.com',
+        recipients: [caseReplyAddress(12, 'me@gmail.com')!],
+        references: [],
+        text: 'On Wed, 2 Dec 2026, Support <x@y.com> wrote:\n> old',
+        autoSubmitted: false,
+        attachments: [{ fileName: 'screen.png', data: png, inline: false }],
+      },
+      deps
+    );
+    expect(result).toBe('added');
+    expect(added).toEqual([{ body: '', files: 1 }]);
   });
 });

@@ -405,3 +405,34 @@ export function notifyUrgentUnassigned(caseId: number): Promise<void> {
     }
   });
 }
+
+// ---------- Password reset ----------
+
+export function passwordResetEmail(to: string, link: string, minutes: number): Email {
+  const intro =
+    'Someone asked to reset the password for your Avaya Support Assistant account. ' +
+    'If it was you, use the button below to choose a new password.';
+  const warning = `The link works once, for ${minutes} minutes. If you did not ask for this, ignore this email: your password stays the same.`;
+  const footer = 'Avaya Support Assistant (prototype).';
+  const text = [intro, '', `Choose a new password: ${link}`, '', warning, '', footer].join('\n');
+  const html = `<!doctype html>
+<html><body style="margin:0;padding:24px;background:#f1f5f9;font-family:Segoe UI,Arial,sans-serif;color:#0f172a">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:12px;padding:24px;border:1px solid #e2e8f0">
+    <p style="margin:0 0 20px;font-size:15px">${escapeHtml(intro)}</p>
+    <a href="${escapeHtml(link)}" style="display:inline-block;background:#4f46e5;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Choose a new password</a>
+    <p style="margin:20px 0 0;font-size:13px;color:#475569">${escapeHtml(warning)}</p>
+    <p style="margin:24px 0 0;font-size:12px;color:#94a3b8">${escapeHtml(footer)}</p>
+  </div>
+</body></html>`;
+  return { to, subject: 'Reset your password', text, html };
+}
+
+// Sends the reset link. Runs in the background; never rejects.
+export function notifyPasswordReset(to: string, link: string, minutes: number): Promise<void> {
+  return inBackground(() => send(passwordResetEmail(to, link, minutes)));
+}
+
+// The website address, for links built outside this file.
+export function websiteAddress(): string {
+  return appUrl();
+}

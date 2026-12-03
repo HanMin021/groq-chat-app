@@ -15,6 +15,8 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import sql from 'mssql';
 import { addCaseMessage } from './caseMessages.js';
+import { MAX_FILES_PER_MESSAGE, checkFile, saveSentAttachments } from './attachments.js';
+import { translateCustomerMessage } from './translate.js';
 import { announceCaseChange } from './live.js';
 import { getPool } from './db.js';
 import { notifyCustomerReply } from './notify.js';
@@ -36,7 +38,31 @@ export type InboundEmail = {
   references: string[];
   text: string;
   autoSubmitted: boolean;
+  // Files attached to the email. Inline pictures (such as logos in an email
+  // signature) are marked inline and left out.
+  attachments?: InboundFile[];
 };
+
+export type InboundFile = { fileName: string; data: Buffer; inline: boolean };
+
+export type AcceptedFile = { fileName: string; contentType: string; data: Buffer };
+
+// The attached files that may be added to the case: allowed kinds and sizes
+// only, at most MAX_FILES_PER_MESSAGE. Others are skipped (and logged).
+export function acceptedFiles(files: InboundFile[] = []): AcceptedFile[] {
+  const accepted: AcceptedFile[] = [];
+  for (const f of files) {
+    if (f.inline) continue;
+    const check = checkFile(f.fileName, f.data);
+    if (!check.ok) {
+      console.log(`[inbound] Skipped an attached file (${f.fileName}): ${check.error}`);
+      continue;
+    }
+    if (accepted.length >= MAX_FILES_PER_MESSAGE) break;
+    accepted.push({ fileName: check.fileName, contentType: check.contentType, data: f.data });
+  }
+  return accepted;
+}
 
 const REPLY_ADDRESS = /\+case-/i;
 const CASE_REFERENCE = /<case-\d/i;
@@ -58,7 +84,12 @@ export type InboundDeps = {
   getCase: (
     caseId: number
   ) => Promise<{ customerId: number; customerEmail: string; status: string } | null>;
-  addMessage: (caseId: number, customerId: number, body: string) => Promise<void>;
+  addMessage: (
+    caseId: number,
+    customerId: number,
+    body: string,
+    files: AcceptedFile[]
+  ) => Promise<void>;
   notifyAgent: (caseId: number) => void;
 };
 
@@ -98,10 +129,12 @@ export async function handleInboundEmail(
   if (c.status === 'closed') return finish(caseId, 'case-closed');
 
   let body = newReplyText(mail.text);
-  if (!body) return finish(caseId, 'empty');
+  const files = acceptedFiles(mail.attachments);
+  // A reply with only a file (no new text) is still added.
+  if (!body && files.length === 0) return finish(caseId, 'empty');
   if (body.length > MAX_REPLY_LENGTH) body = `${body.slice(0, MAX_REPLY_LENGTH - 1)}…`;
 
-  await deps.addMessage(caseId, c.customerId, body);
+  await deps.addMessage(caseId, c.customerId, body, files);
   await deps.record(mail.messageId, caseId, 'added');
   console.log(`[inbound] Added an email reply to case #${caseId}.`);
   deps.notifyAgent(caseId);
@@ -143,8 +176,12 @@ const dbDeps: InboundDeps = {
       );
     return result.recordset[0] ?? null;
   },
-  async addMessage(caseId, customerId, body) {
-    await addCaseMessage(caseId, customerId, 'customer', body);
+  async addMessage(caseId, customerId, body, files) {
+    const messageId = await addCaseMessage(caseId, customerId, 'customer', body);
+    if (messageId !== null) {
+      await saveSentAttachments(caseId, messageId, customerId, files);
+      translateCustomerMessage(messageId, caseId, body);
+    }
     void announceCaseChange(caseId);
   },
   notifyAgent(caseId) {
@@ -231,6 +268,14 @@ export async function checkInbox(): Promise<void> {
                 : []),
           ],
           text: parsed.text ?? '',
+          attachments: parsed.attachments.map((a) => ({
+            fileName: a.filename ?? '',
+            data: a.content,
+            // Pictures embedded in the email body (signature logos...).
+            // Phones often mark real photo attachments "inline" too, so
+            // only pictures the email itself refers to are left out.
+            inline: a.related === true,
+          })),
           autoSubmitted: /^auto-/i.test(String(parsed.headers.get('auto-submitted') ?? '')),
         });
       }

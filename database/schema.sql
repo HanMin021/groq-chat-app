@@ -209,6 +209,55 @@ CREATE TABLE dbo.saved_replies (
 );
 GO
 
+/* ---------- files attached to case messages (added later) ----------
+   message_id is empty while the file is uploaded but not yet sent. */
+IF OBJECT_ID(N'dbo.case_attachments', N'U') IS NULL
+CREATE TABLE dbo.case_attachments (
+  id           INT IDENTITY(1,1) PRIMARY KEY,
+  case_id      INT NOT NULL REFERENCES dbo.cases(id),
+  message_id   INT NULL REFERENCES dbo.case_messages(id),
+  uploaded_by  INT NOT NULL REFERENCES dbo.users(id),
+  file_name    NVARCHAR(200) NOT NULL,
+  content_type NVARCHAR(100) NOT NULL,
+  size_bytes   INT NOT NULL,
+  data         VARBINARY(MAX) NOT NULL,
+  created_at   DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+
+/* ---------- case history: status, assignment, category and rating changes ---------- */
+IF OBJECT_ID(N'dbo.case_events', N'U') IS NULL
+CREATE TABLE dbo.case_events (
+  id         INT IDENTITY(1,1) PRIMARY KEY,
+  case_id    INT NOT NULL REFERENCES dbo.cases(id),
+  actor_id   INT NULL REFERENCES dbo.users(id),   -- NULL = done automatically
+  kind       NVARCHAR(30) NOT NULL,
+  detail     NVARCHAR(400) NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+
+/* ---------- password reset links (only a hash of the secret is kept) ---------- */
+IF OBJECT_ID(N'dbo.password_resets', N'U') IS NULL
+CREATE TABLE dbo.password_resets (
+  id         INT IDENTITY(1,1) PRIMARY KEY,
+  user_id    INT NOT NULL REFERENCES dbo.users(id),
+  token_hash CHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME2 NOT NULL,
+  used_at    DATETIME2 NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+
+/* ---------- message language and English translation (added later) ----------
+   language: the language the message is written in (e.g. 'Malay'); NULL = not checked yet.
+   english_body: the English version when the message is not in English. */
+IF COL_LENGTH('dbo.case_messages', 'language') IS NULL
+  ALTER TABLE dbo.case_messages ADD language NVARCHAR(40) NULL;
+IF COL_LENGTH('dbo.case_messages', 'english_body') IS NULL
+  ALTER TABLE dbo.case_messages ADD english_body NVARCHAR(MAX) NULL;
+GO
+
 /* ---------- indexes (speed only, they do not change behaviour) ---------- */
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_knowledge_gaps_open' AND object_id = OBJECT_ID(N'dbo.knowledge_gaps'))
   CREATE INDEX IX_knowledge_gaps_open ON dbo.knowledge_gaps (resolved_at, id);
@@ -224,6 +273,12 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_case_notes_case' AND o
   CREATE INDEX IX_case_notes_case ON dbo.case_notes (case_id);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_case_messages_case_id' AND object_id = OBJECT_ID(N'dbo.case_messages'))
   CREATE INDEX IX_case_messages_case_id ON dbo.case_messages (case_id, id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_case_attachments_case' AND object_id = OBJECT_ID(N'dbo.case_attachments'))
+  CREATE INDEX IX_case_attachments_case ON dbo.case_attachments (case_id, message_id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_case_events_case' AND object_id = OBJECT_ID(N'dbo.case_events'))
+  CREATE INDEX IX_case_events_case ON dbo.case_events (case_id, id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_password_resets_user' AND object_id = OBJECT_ID(N'dbo.password_resets'))
+  CREATE INDEX IX_password_resets_user ON dbo.password_resets (user_id);
 GO
 
 /* ---------- starter knowledge base articles (SAMPLE content) ----------

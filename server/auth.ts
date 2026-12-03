@@ -3,7 +3,23 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import sql from 'mssql';
 import { getPool } from './db.js';
-import { loginSchema, registerSchema, validationMessage } from './validation.js';
+import {
+  forgotPasswordSchema,
+  loginSchema,
+  registerSchema,
+  resetPasswordSchema,
+  validationMessage,
+} from './validation.js';
+import { notifyPasswordReset, websiteAddress } from './notify.js';
+import {
+  RESET_LINK_MINUTES,
+  createReset,
+  mayEmailReset,
+  newResetSecret,
+  resetIsValid,
+  resetLink,
+  useReset,
+} from './passwordReset.js';
 import { LOCK_MS, LoginGuard, lockedMessage } from './loginGuard.js';
 
 export const authRouter = Router();
@@ -95,5 +111,78 @@ authRouter.post('/login', async (req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Login failed' });
+  }
+});
+// ---------- Forgot password ----------
+
+// Always the same answer, so the form cannot be used to find out which
+// emails have an account.
+const FORGOT_ANSWER = {
+  message:
+    'If that email has an account, a link to choose a new password is on its way. Check your inbox (and spam folder).',
+};
+
+authRouter.post('/forgot-password', async (req, res) => {
+  const parsed = forgotPasswordSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  const email = parsed.data.email;
+  try {
+    const pool = await getPool();
+    const result = await pool
+      .request()
+      .input('email', sql.NVarChar(255), email)
+      .query('SELECT id, email FROM users WHERE email = @email');
+    const user = result.recordset[0];
+    if (user && mayEmailReset(email, Date.now())) {
+      const secret = newResetSecret();
+      await createReset(user.id, secret);
+      void notifyPasswordReset(
+        user.email,
+        resetLink(websiteAddress(), secret),
+        RESET_LINK_MINUTES
+      );
+    }
+    res.json(FORGOT_ANSWER);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not send the reset email. Please try again.' });
+  }
+});
+
+// Lets the website say at once when a link is too old or already used.
+authRouter.post('/reset-password/check', async (req, res) => {
+  const token = typeof req.body?.token === 'string' ? req.body.token : '';
+  try {
+    res.json({ valid: token.length >= 20 && token.length <= 200 && (await resetIsValid(token)) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not check the link' });
+  }
+});
+
+authRouter.post('/reset-password', async (req, res) => {
+  const parsed = resetPasswordSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    const hash = await bcrypt.hash(parsed.data.password, 10);
+    const user = await useReset(parsed.data.token, hash);
+    if (!user) {
+      res.status(400).json({
+        error: 'This link has expired or was already used. Please ask for a new one.',
+      });
+      return;
+    }
+    // A locked account is unlocked: the person has proved it is theirs.
+    loginGuard.recordSuccess(user.email);
+    res.json({ token: signToken(user.id, user.email) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not change the password' });
   }
 });

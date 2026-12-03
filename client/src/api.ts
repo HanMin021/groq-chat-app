@@ -50,6 +50,30 @@ export function register(email: string, password: string) {
   });
 }
 
+// ---------- Forgot password ----------
+
+export function forgotPassword(email: string) {
+  return request<{ message: string }>('/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  });
+}
+
+export function checkResetLink(resetToken: string) {
+  return request<{ valid: boolean }>('/auth/reset-password/check', {
+    method: 'POST',
+    body: JSON.stringify({ token: resetToken }),
+  });
+}
+
+// Sets the new password and logs in.
+export function resetPassword(resetToken: string, password: string) {
+  return request<{ token: string }>('/auth/reset-password', {
+    method: 'POST',
+    body: JSON.stringify({ token: resetToken, password }),
+  });
+}
+
 export function login(email: string, password: string) {
   return request<{ token: string }>('/auth/login', {
     method: 'POST',
@@ -294,12 +318,25 @@ export function listMyCases(token: string) {
 
 // ---------- Case messages (customer <-> agent) ----------
 
+export type Attachment = {
+  id: number;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+};
+
 export type CaseMessage = {
   id: number;
   sender_role: 'customer' | 'agent';
   body: string;
   created_at: string;
-  sender_email: string;
+  // Agents only (customers do not get these).
+  sender_email?: string;
+  // The language the message is in; null = not checked yet.
+  language?: string | null;
+  // The English version, when the message is in another language.
+  english_body?: string | null;
+  attachments: Attachment[];
 };
 
 // Customer side: only works for the customer's own cases.
@@ -307,10 +344,15 @@ export function listCaseMessages(token: string, caseId: number) {
   return request<CaseMessage[]>(`/cases/${caseId}/messages`, {}, token);
 }
 
-export function sendCaseMessage(token: string, caseId: number, body: string) {
+export function sendCaseMessage(
+  token: string,
+  caseId: number,
+  body: string,
+  attachmentIds: number[] = []
+) {
   return request<CaseMessage[]>(
     `/cases/${caseId}/messages`,
-    { method: 'POST', body: JSON.stringify({ body }) },
+    { method: 'POST', body: JSON.stringify({ body, attachmentIds }) },
     token
   );
 }
@@ -323,13 +365,84 @@ export function listAgentCaseMessages(token: string, caseId: number) {
 export function sendAgentCaseMessage(
   token: string,
   caseId: number,
-  body: string
+  body: string,
+  attachmentIds: number[] = [],
+  // When the reply was translated: the language and the agent's English.
+  translation?: { language: string; english: string }
 ) {
   return request<CaseMessage[]>(
     `/agent/cases/${caseId}/messages`,
-    { method: 'POST', body: JSON.stringify({ body }) },
+    { method: 'POST', body: JSON.stringify({ body, attachmentIds, translation }) },
     token
   );
+}
+
+// ---------- Files on case messages ----------
+
+// Uploads one file; it is sent later with a message.
+export async function uploadAttachment(token: string, caseId: number, file: File) {
+  const res = await fetch(`${API_URL}/cases/${caseId}/attachments`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+    },
+    body: file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) onUnauthorized?.();
+  if (!res.ok) throw new Error(data.error ?? 'Could not upload the file');
+  return data as Attachment;
+}
+
+// Removes a file that was uploaded but not sent.
+export function deleteAttachment(token: string, id: number) {
+  return request<unknown>(`/attachments/${id}`, { method: 'DELETE' }, token);
+}
+
+// The file itself, to show or save.
+export async function downloadAttachment(token: string, id: number): Promise<Blob> {
+  const res = await fetch(`${API_URL}/attachments/${id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401) onUnauthorized?.();
+  if (!res.ok) throw new Error('Could not open the file');
+  return res.blob();
+}
+
+// ---------- Translation (agents) ----------
+
+export function translateReply(token: string, caseId: number, text: string, language: string) {
+  return request<{ translated: string }>(
+    `/agent/cases/${caseId}/translate-reply`,
+    { method: 'POST', body: JSON.stringify({ text, language }) },
+    token
+  );
+}
+
+// Translates older customer messages that were never checked.
+export function translateCaseMessages(token: string, caseId: number) {
+  return request<CaseMessage[]>(
+    `/agent/cases/${caseId}/translate-messages`,
+    { method: 'POST' },
+    token
+  );
+}
+
+// ---------- Case history (agents) ----------
+
+export type HistoryItem = {
+  kind: 'created' | 'status' | 'assigned' | 'category' | 'rated' | 'message' | 'note';
+  at: string;
+  actor: string | null;
+  actor_role: 'customer' | 'agent' | null;
+  detail: string | null;
+  files: number;
+};
+
+export function getCaseHistory(token: string, caseId: number) {
+  return request<HistoryItem[]>(`/agent/cases/${caseId}/history`, {}, token);
 }
 
 // Tells the other side "… is typing". Failures do not matter.

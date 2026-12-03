@@ -60,7 +60,18 @@ export async function loadCaseForAi(caseId: number): Promise<CaseForAi | null> {
     aiChat: detail.messages.map((m) => ({ role: m.role, content: m.content })),
     caseMessages: messages.map((m) => ({
       senderRole: m.sender_role,
-      body: m.body,
+      body: [
+        m.body,
+        // A customer's message in another language: give the AI the English too.
+        m.sender_role === 'customer' && m.english_body
+          ? `(English translation: ${m.english_body})`
+          : '',
+        m.attachments.length > 0
+          ? `[attached: ${m.attachments.map((a) => a.file_name).join(', ')}]`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
     })),
     notes: notes.map((n: { note: string }) => n.note),
   };

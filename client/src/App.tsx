@@ -14,6 +14,19 @@ import { caseFromAddress } from './caseLink';
 // Remove the old login that all tabs used to share.
 localStorage.removeItem('token');
 
+// The secret from a password reset link (…/?reset=…). It is read once and
+// taken out of the address bar, so it is not left in the history.
+function takeResetSecret(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const secret = params.get('reset');
+  if (secret) {
+    params.delete('reset');
+    const query = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : ''));
+  }
+  return secret;
+}
+
 export default function App() {
   useTheme();
   const [token, setToken] = useState<string | null>(() =>
@@ -25,6 +38,8 @@ export default function App() {
   const [view, setView] = useState<
     'chat' | 'agent' | 'mycases' | 'kb' | 'insights'
   >('chat');
+  // Set while choosing a new password from an emailed link.
+  const [resetSecret, setResetSecret] = useState<string | null>(takeResetSecret);
   // The case My cases should open on (from a "new reply" pop-up in the chat).
   const [focusCaseId, setFocusCaseId] = useState<number | null>(null);
 
@@ -67,6 +82,21 @@ export default function App() {
     setUnauthorizedHandler(handleLogout);
     return () => setUnauthorizedHandler(undefined);
   });
+
+  // A reset link is handled even when someone is already logged in here.
+  if (resetSecret) {
+    return (
+      <AuthForm
+        resetSecret={resetSecret}
+        onLeaveReset={() => setResetSecret(null)}
+        onAuthenticated={(newToken) => {
+          setResetSecret(null);
+          setRole(null);
+          handleAuthenticated(newToken);
+        }}
+      />
+    );
+  }
 
   if (!token) {
     return <AuthForm onAuthenticated={handleAuthenticated} />;
