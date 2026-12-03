@@ -13,6 +13,7 @@ import {
   type CaseStatus,
 } from './api';
 import CaseConversation from './CaseConversation';
+import { onLiveEvent } from './live';
 import CaseSummary from './CaseSummary';
 import Stars from './Stars';
 import { CATEGORIES, CATEGORY_LABELS, categoryLabel, type CaseCategory } from './categories';
@@ -85,11 +86,15 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
   // messages arriving while another tab is shown get a "new" dot.
   const [seenCount, setSeenCount] = useState<number | null>(null);
   const tabRef = useRef(tab);
+  // How many internal notes the agent has seen, so a note another agent
+  // adds while a different tab is shown gets a "new" dot.
+  const [seenNotes, setSeenNotes] = useState<number | null>(null);
 
   function setTab(next: Tab) {
     tabRef.current = next;
     setTabState(next);
     if (next === 'messages') setSeenCount(messageCount);
+    if (next === 'notes') setSeenNotes(notes.length);
   }
 
   // Called by the conversation whenever its message list changes.
@@ -102,6 +107,8 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
     tab !== 'messages' && messageCount !== null && seenCount !== null
       ? Math.max(0, messageCount - seenCount)
       : 0;
+  const unseenNotes =
+    tab !== 'notes' && seenNotes !== null ? Math.max(0, notes.length - seenNotes) : 0;
   // Used for "5m ago" times; moves on once a minute.
   const [now, setNow] = useState(() => Date.now());
 
@@ -121,6 +128,7 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
         if (cancelled) return;
         setDetail(d);
         setNotes(n);
+        setSeenNotes(n.length);
         setAgents(a);
       })
       .catch((err) => {
@@ -129,6 +137,33 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
       });
     return () => {
       cancelled = true;
+    };
+  }, [token, caseId]);
+
+  // Another agent changed the case or added a note: show it at once.
+  useEffect(() => {
+    let cancelled = false;
+    const stop = onLiveEvent(token, (e) => {
+      if (e.caseId !== caseId) return;
+      if (e.kind === 'notes') {
+        listCaseNotes(token, caseId)
+          .then((n) => {
+            if (cancelled) return;
+            setNotes(n);
+            if (tabRef.current === 'notes') setSeenNotes(n.length);
+          })
+          .catch(() => {});
+      } else if (e.kind === 'case') {
+        getAgentCase(token, caseId)
+          .then((d) => {
+            if (!cancelled) setDetail(d);
+          })
+          .catch(() => {});
+      }
+    });
+    return () => {
+      cancelled = true;
+      stop();
     };
   }, [token, caseId]);
 
@@ -156,7 +191,9 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
     setAddingNote(true);
     setError('');
     try {
-      setNotes(await addCaseNote(token, caseId, text));
+      const updated = await addCaseNote(token, caseId, text);
+      setNotes(updated);
+      setSeenNotes(updated.length);
       setNoteText('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save note');
@@ -364,6 +401,11 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages }
                     }`}
                   >
                     {t.count}
+                  </span>
+                )}
+                {t.id === 'notes' && unseenNotes > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 py-px text-[11px] font-bold text-white shadow-[0_0_10px_rgba(245,158,11,0.7)]">
+                    {unseenNotes} new
                   </span>
                 )}
                 {t.id === 'messages' && unseenMessages > 0 && (

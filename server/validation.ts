@@ -220,3 +220,45 @@ export const renameConversationSchema = z.object({
     .min(1, 'Please enter a name.')
     .max(200, 'A name can be up to 200 characters.'),
 });
+
+// ---------- Saved replies (agents) ----------
+
+export const savedReplySchema = z.object({
+  title: z
+    .string()
+    .trim()
+    .min(1, 'Please give the reply a name.')
+    .max(100, 'A name can be up to 100 characters.'),
+  body: z
+    .string()
+    .trim()
+    .min(1, 'Please write the reply.')
+    .max(2000, 'A reply can be up to 2000 characters.'),
+});
+
+// ---------- Searching the agent case list ----------
+
+// "Created" filter: within the last day, 7 days or 30 days.
+export const CREATED_WITHIN_DAYS = { '1d': 1, '7d': 7, '30d': 30 } as const;
+
+export const caseSearchSchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .max(100, 'A search can be up to 100 characters.')
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+  created: z.enum(['', '1d', '7d', '30d'], { error: 'Invalid date filter.' }).optional(),
+});
+
+// Text for SQL LIKE, so %, _ and [ typed by the agent are matched as
+// themselves and not as wildcards.
+export function likeContains(text: string): string {
+  return `%${text.replace(/[[%_]/g, (ch) => `[${ch}]`)}%`;
+}
+
+// "#17" or "17" also finds case number 17.
+export function caseNumberIn(text: string): number | null {
+  const match = /^#?(\d{1,9})$/.exec(text.trim());
+  return match ? Number(match[1]) : null;
+}

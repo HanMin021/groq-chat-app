@@ -1,6 +1,7 @@
 import sql from 'mssql';
 import { getPool } from './db.js';
 import { searchTerms } from './kb.js';
+import { caseNumberIn, likeContains } from './validation.js';
 
 export type Severity = 'low' | 'medium' | 'high' | 'urgent';
 
@@ -280,6 +281,11 @@ export async function listAllCases(filter: {
   category?: string;
   // A user id = cases assigned to that agent; 'unassigned' = nobody's yet.
   assignee?: number | 'unassigned';
+  // Words to find in the case, its customer's email, the messages or the
+  // internal notes; "#17" also finds case 17.
+  search?: string;
+  // Only cases created in the last this many days.
+  createdWithinDays?: number;
 }) {
   const pool = await getPool();
   // unread_messages: customer messages no agent has read yet.
@@ -300,6 +306,9 @@ export async function listAllCases(filter: {
       typeof filter.assignee === 'number' ? filter.assignee : null
     )
     .input('unassigned', sql.Bit, filter.assignee === 'unassigned')
+    .input('search', sql.NVarChar(400), filter.search ? likeContains(filter.search) : null)
+    .input('caseNumber', sql.Int, filter.search ? caseNumberIn(filter.search) : null)
+    .input('days', sql.Int, filter.createdWithinDays ?? null)
     .query(
       `SELECT c.id, c.title, c.severity, c.status, c.category, c.created_at, c.assigned_to,
               u.email AS customer_email, a.email AS assigned_email,
@@ -314,6 +323,16 @@ export async function listAllCases(filter: {
          AND (@category IS NULL OR c.category = @category)
          AND (@assignee IS NULL OR c.assigned_to = @assignee)
          AND (@unassigned = 0 OR c.assigned_to IS NULL)
+         AND (@days IS NULL OR c.created_at >= DATEADD(day, -@days, SYSUTCDATETIME()))
+         AND (@search IS NULL
+              OR c.id = @caseNumber
+              OR c.title LIKE @search
+              OR c.description LIKE @search
+              OR u.email LIKE @search
+              OR EXISTS (SELECT 1 FROM case_messages m
+                         WHERE m.case_id = c.id AND m.body LIKE @search)
+              OR EXISTS (SELECT 1 FROM case_notes n
+                         WHERE n.case_id = c.id AND n.note LIKE @search))
        ORDER BY CASE c.severity
                   WHEN 'urgent' THEN 1
                   WHEN 'high' THEN 2

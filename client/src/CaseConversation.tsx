@@ -4,10 +4,12 @@ import {
   listCaseMessages,
   sendAgentCaseMessage,
   sendCaseMessage,
+  sendTyping,
   suggestCaseReply,
   type CaseMessage,
 } from './api';
-import { onCaseChange } from './live';
+import { onCaseChange, onLiveEvent } from './live';
+import SavedReplies from './SavedReplies';
 
 type Props = {
   token: string;
@@ -21,6 +23,10 @@ type Props = {
 };
 
 const POLL_MS = 5000;
+// While writing, tell the other side at most this often...
+const TYPING_SEND_MS = 3000;
+// ...and they show "is typing" until this long after the last one.
+const TYPING_SHOW_MS = 6000;
 
 export default function CaseConversation({
   token,
@@ -39,6 +45,40 @@ export default function CaseConversation({
   const [draftSources, setDraftSources] = useState<string[] | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastCount = useRef(0);
+  // Who else is writing a reply right now, if anyone.
+  const [typing, setTyping] = useState<'agent' | 'customer' | null>(null);
+  const lastTypingSent = useRef(0);
+
+  // Show "… is typing" when the server says so; hide it after a few
+  // seconds of silence, or when their message arrives.
+  useEffect(() => {
+    let timer: number | undefined;
+    const stop = onLiveEvent(token, (e) => {
+      if (e.caseId !== caseId) return;
+      if (e.kind === 'typing') {
+        setTyping(e.role);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setTyping(null), TYPING_SHOW_MS);
+      } else if (e.kind === 'case') {
+        window.clearTimeout(timer);
+        setTyping(null);
+      }
+    });
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+      setTyping(null);
+    };
+  }, [token, caseId]);
+
+  // Called on every key press in the reply box.
+  function noteTyping(value: string) {
+    if (!value.trim()) return;
+    const now = Date.now();
+    if (now - lastTypingSent.current < TYPING_SEND_MS) return;
+    lastTypingSent.current = now;
+    void sendTyping(token, caseId, viewer);
+  }
 
   // Load the messages now, then check for new ones every few seconds.
   useEffect(() => {
@@ -100,6 +140,7 @@ export default function CaseConversation({
       onCountChange?.(updated.length);
       setText('');
       setDraftSources(null);
+      lastTypingSent.current = 0;
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send message');
     } finally {
@@ -179,6 +220,28 @@ export default function CaseConversation({
         })}
       </div>
 
+      {/* Always rendered, so screen readers announce it when it appears. */}
+      <p aria-live="polite" className="flex h-4 items-center gap-2 px-1 text-xs text-slate-500 dark:text-slate-400">
+        {typing && (
+          <>
+            <span aria-hidden="true" className="flex gap-0.5">
+              {[0, 150, 300].map((delay) => (
+                <span
+                  key={delay}
+                  className="h-1.5 w-1.5 animate-bounce rounded-full bg-cyan-500 motion-reduce:animate-none"
+                  style={{ animationDelay: `${delay}ms` }}
+                />
+              ))}
+            </span>
+            {typing === 'customer'
+              ? 'Customer is typing…'
+              : viewer === 'agent'
+                ? 'Another agent is typing a reply…'
+                : 'Support agent is typing…'}
+          </>
+        )}
+      </p>
+
       {error && (
         <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
           {error}
@@ -207,6 +270,7 @@ export default function CaseConversation({
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
+                noteTyping(e.target.value);
                 if (e.target.value.trim() === '') setDraftSources(null);
               }}
               rows={draftSources ? 6 : 2}
@@ -223,6 +287,17 @@ export default function CaseConversation({
               }`}
             />
             <div className="flex flex-col justify-end gap-2">
+              {viewer === 'agent' && (
+                <SavedReplies
+                  token={token}
+                  currentText={text}
+                  disabled={sending || suggesting}
+                  onInsert={(body) => {
+                    // Added below anything already written.
+                    setText((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${body}` : body));
+                  }}
+                />
+              )}
               {viewer === 'agent' && (
                 <button
                   type="button"

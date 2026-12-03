@@ -198,6 +198,17 @@ CREATE TABLE dbo.knowledge_gaps (
 );
 GO
 
+/* ---------- saved replies: ready-made answers any agent can insert ---------- */
+IF OBJECT_ID(N'dbo.saved_replies', N'U') IS NULL
+CREATE TABLE dbo.saved_replies (
+  id         INT IDENTITY(1,1) PRIMARY KEY,
+  title      NVARCHAR(100) NOT NULL,
+  body       NVARCHAR(2000) NOT NULL,
+  created_by INT NOT NULL REFERENCES dbo.users(id),
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+);
+GO
+
 /* ---------- indexes (speed only, they do not change behaviour) ---------- */
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_knowledge_gaps_open' AND object_id = OBJECT_ID(N'dbo.knowledge_gaps'))
   CREATE INDEX IX_knowledge_gaps_open ON dbo.knowledge_gaps (resolved_at, id);

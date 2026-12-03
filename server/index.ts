@@ -62,7 +62,12 @@ import { getUserProfile } from './users.js';
 import { retryDueEmails } from './notify.js';
 import { checkInbox, inboundSettings } from './inbound.js';
 import { inboundAddress } from './replyAddress.js';
-import { openLiveStream, announceCaseChange } from './live.js';
+import {
+  openLiveStream,
+  announceCaseChange,
+  announceNotesChange,
+  announceTyping,
+} from './live.js';
 import {
   setMessageFeedback,
   rateCase,
@@ -112,8 +117,19 @@ import {
   skillsSchema,
   emailSettingsSchema,
   renameConversationSchema,
+  savedReplySchema,
+  caseSearchSchema,
+  CREATED_WITHIN_DAYS,
   validationMessage,
 } from './validation.js';
+import {
+  listSavedReplies,
+  addSavedReply,
+  updateSavedReply,
+  deleteSavedReply,
+  isMissingTable,
+  MISSING_TABLE_MESSAGE,
+} from './savedReplies.js';
 
 // Load environment variables from the .env file
 dotenv.config();
@@ -762,6 +778,11 @@ app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
   const assigneeParam =
     typeof req.query.assignee === 'string' ? req.query.assignee : '';
 
+  const search = caseSearchSchema.safeParse({
+    q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    created: typeof req.query.created === 'string' ? req.query.created : undefined,
+  });
+
   if (
     (status && !CASE_STATUSES.includes(status)) ||
     (severity && !SEVERITY_VALUES.includes(severity)) ||
@@ -771,6 +792,11 @@ app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
     res.status(400).json({ error: 'Invalid filter' });
     return;
   }
+  if (!search.success) {
+    res.status(400).json({ error: validationMessage(search.error) });
+    return;
+  }
+  const created = search.data.created;
   const assignee =
     assigneeParam === 'me'
       ? (res.locals.userId as number)
@@ -779,7 +805,16 @@ app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
         : undefined;
 
   try {
-    res.json(await listAllCases({ status, severity, category, assignee }));
+    res.json(
+      await listAllCases({
+        status,
+        severity,
+        category,
+        assignee,
+        search: search.data.q,
+        createdWithinDays: created ? CREATED_WITHIN_DAYS[created] : undefined,
+      })
+    );
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load cases' });
@@ -915,9 +950,179 @@ app.post(
         return;
       }
       res.status(201).json(await listCaseNotes(idResult.data));
+      // Other agents with this case open see the note at once.
+      announceNotesChange(idResult.data);
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: 'Failed to save note' });
+    }
+  }
+);
+
+// ---------- Agent: saved replies (shared by all agents) ----------
+
+app.get('/agent/saved-replies', requireAuth, requireAgent, async (_req, res) => {
+  try {
+    res.json(await listSavedReplies());
+  } catch (err) {
+    console.error(err);
+    if (isMissingTable(err)) {
+      res.status(503).json({ error: MISSING_TABLE_MESSAGE });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to load saved replies' });
+  }
+});
+
+app.post('/agent/saved-replies', requireAuth, requireAgent, async (req, res) => {
+  const parsed = savedReplySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    await addSavedReply(parsed.data.title, parsed.data.body, res.locals.userId);
+    res.status(201).json(await listSavedReplies());
+  } catch (err) {
+    console.error(err);
+    if (isMissingTable(err)) {
+      res.status(503).json({ error: MISSING_TABLE_MESSAGE });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to save the reply' });
+  }
+});
+
+app.put('/agent/saved-replies/:id', requireAuth, requireAgent, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  const parsed = savedReplySchema.safeParse(req.body);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Saved reply not found' });
+    return;
+  }
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  try {
+    if (!(await updateSavedReply(idResult.data, parsed.data.title, parsed.data.body))) {
+      res.status(404).json({ error: 'Saved reply not found' });
+      return;
+    }
+    res.json(await listSavedReplies());
+  } catch (err) {
+    console.error(err);
+    if (isMissingTable(err)) {
+      res.status(503).json({ error: MISSING_TABLE_MESSAGE });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to save the reply' });
+  }
+});
+
+app.delete('/agent/saved-replies/:id', requireAuth, requireAgent, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Saved reply not found' });
+    return;
+  }
+  try {
+    if (!(await deleteSavedReply(idResult.data))) {
+      res.status(404).json({ error: 'Saved reply not found' });
+      return;
+    }
+    res.json(await listSavedReplies());
+  } catch (err) {
+    console.error(err);
+    if (isMissingTable(err)) {
+      res.status(503).json({ error: MISSING_TABLE_MESSAGE });
+      return;
+    }
+    res.status(500).json({ error: 'Failed to delete the reply' });
+  }
+});
+
+// ---------- "… is typing" on a case conversation ----------
+
+// The screens send this every few seconds while someone writes a reply.
+// Extra ones from the same person within 2 seconds are ignored, so a fast
+// typist does not cost a database lookup per key press.
+const TYPING_GAP_MS = 2000;
+const lastTyping = new Map<string, number>();
+
+function tooSoonToAnnounce(userId: number, caseId: number): boolean {
+  const key = `${userId}:${caseId}`;
+  const now = Date.now();
+  if (now - (lastTyping.get(key) ?? 0) < TYPING_GAP_MS) return true;
+  lastTyping.set(key, now);
+  // Forget old entries so the map does not grow for ever.
+  if (lastTyping.size > 5000) {
+    for (const [k, t] of lastTyping) if (now - t > TYPING_GAP_MS) lastTyping.delete(k);
+  }
+  return false;
+}
+
+const typingLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many requests.' },
+});
+
+app.post('/cases/:id/typing', requireAuth, typingLimiter, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  const userId = res.locals.userId as number;
+  if (tooSoonToAnnounce(userId, idResult.data)) {
+    res.status(204).end();
+    return;
+  }
+  try {
+    const info = await getCaseOwnerAndStatus(idResult.data);
+    if (!info || info.userId !== userId) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    if (info.status !== 'closed') announceTyping(idResult.data, info.userId, userId, false);
+    res.status(204).end();
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed' });
+  }
+});
+
+app.post(
+  '/agent/cases/:id/typing',
+  requireAuth,
+  requireAgent,
+  typingLimiter,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    const userId = res.locals.userId as number;
+    if (tooSoonToAnnounce(userId, idResult.data)) {
+      res.status(204).end();
+      return;
+    }
+    try {
+      const info = await getCaseOwnerAndStatus(idResult.data);
+      if (!info) {
+        res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      if (info.status !== 'closed') announceTyping(idResult.data, info.userId, userId, true);
+      res.status(204).end();
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed' });
     }
   }
 );

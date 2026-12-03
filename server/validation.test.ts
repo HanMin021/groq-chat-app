@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   caseMessageSchema,
+  caseNumberIn,
+  caseSearchSchema,
   caseUpdateSchema,
+  likeContains,
+  savedReplySchema,
   chatSchema,
   idSchema,
   kbArticleSchema,
@@ -204,5 +208,33 @@ describe('idSchema', () => {
     for (const bad of ['0', '-3', '1.5', 'abc']) {
       expect(errorOf(idSchema, bad)).not.toBeNull();
     }
+  });
+});
+describe('case search helpers', () => {
+  it('matches %, _ and [ literally', () => {
+    expect(likeContains('50%_off [x]')).toBe('%50[%][_]off [[]x]%');
+  });
+
+  it('reads a case number with or without #', () => {
+    expect(caseNumberIn('#17')).toBe(17);
+    expect(caseNumberIn(' 17 ')).toBe(17);
+    expect(caseNumberIn('case 17')).toBeNull();
+    expect(caseNumberIn('#')).toBeNull();
+  });
+
+  it('treats an empty search as no search', () => {
+    expect(caseSearchSchema.parse({ q: '   ' }).q).toBeUndefined();
+    expect(caseSearchSchema.safeParse({ created: '2d' }).success).toBe(false);
+  });
+});
+
+describe('savedReplySchema', () => {
+  it('trims and requires a name and a reply', () => {
+    expect(savedReplySchema.parse({ title: ' Hi ', body: ' Hello ' })).toEqual({
+      title: 'Hi',
+      body: 'Hello',
+    });
+    expect(savedReplySchema.safeParse({ title: '', body: 'x' }).success).toBe(false);
+    expect(savedReplySchema.safeParse({ title: 'x', body: 'y'.repeat(2001) }).success).toBe(false);
   });
 });

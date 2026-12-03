@@ -214,6 +214,10 @@ export function listAgentCases(
     category?: string;
     // 'me' = assigned to me, 'unassigned' = nobody's yet
     assignee?: string;
+    // Words to look for; '#17' finds case 17.
+    q?: string;
+    // '1d', '7d' or '30d': created within the last day, week or month.
+    created?: string;
   }
 ) {
   const params = new URLSearchParams();
@@ -221,6 +225,8 @@ export function listAgentCases(
   if (filter.severity) params.set('severity', filter.severity);
   if (filter.category) params.set('category', filter.category);
   if (filter.assignee) params.set('assignee', filter.assignee);
+  if (filter.q) params.set('q', filter.q);
+  if (filter.created) params.set('created', filter.created);
   const query = params.toString();
   return request<AgentCaseSummary[]>(
     `/agent/cases${query ? `?${query}` : ''}`,
@@ -324,6 +330,46 @@ export function sendAgentCaseMessage(
     { method: 'POST', body: JSON.stringify({ body }) },
     token
   );
+}
+
+// Tells the other side "… is typing". Failures do not matter.
+export function sendTyping(token: string, caseId: number, viewer: 'customer' | 'agent') {
+  const path = viewer === 'agent' ? `/agent/cases/${caseId}/typing` : `/cases/${caseId}/typing`;
+  return request<unknown>(path, { method: 'POST' }, token).catch(() => {});
+}
+
+// ---------- Saved replies (agents) ----------
+
+export type SavedReply = {
+  id: number;
+  title: string;
+  body: string;
+  created_by_email: string;
+  created_at: string;
+};
+
+export function listSavedReplies(token: string) {
+  return request<SavedReply[]>('/agent/saved-replies', {}, token);
+}
+
+export function addSavedReply(token: string, title: string, body: string) {
+  return request<SavedReply[]>(
+    '/agent/saved-replies',
+    { method: 'POST', body: JSON.stringify({ title, body }) },
+    token
+  );
+}
+
+export function updateSavedReply(token: string, id: number, title: string, body: string) {
+  return request<SavedReply[]>(
+    `/agent/saved-replies/${id}`,
+    { method: 'PUT', body: JSON.stringify({ title, body }) },
+    token
+  );
+}
+
+export function deleteSavedReply(token: string, id: number) {
+  return request<SavedReply[]>(`/agent/saved-replies/${id}`, { method: 'DELETE' }, token);
 }
 
 // ---------- AI help for agents ----------

@@ -6,13 +6,28 @@
 const API_URL = import.meta.env.VITE_API_URL as string;
 const RECONNECT_MS = 5000;
 
-type Listener = (caseId: number) => void;
+// What the server sends. 'case' (no kind): something on the case changed.
+// 'notes': an internal note was added (agents only).
+// 'typing': someone is writing a reply; role says who.
+export type LiveEvent =
+  | { caseId: number; kind: 'case' }
+  | { caseId: number; kind: 'notes' }
+  | { caseId: number; kind: 'typing'; role: 'agent' | 'customer' };
+
+type Listener = (event: LiveEvent) => void;
 
 const listeners = new Set<Listener>();
 let connection: { token: string; stop: () => void } | null = null;
 
 // Call fn whenever a case changes. Returns a function that unsubscribes.
-export function onCaseChange(token: string, fn: Listener): () => void {
+export function onCaseChange(token: string, fn: (caseId: number) => void): () => void {
+  return onLiveEvent(token, (e) => {
+    if (e.kind === 'case') fn(e.caseId);
+  });
+}
+
+// Call fn for every event (case changes, notes, typing).
+export function onLiveEvent(token: string, fn: Listener): () => void {
   listeners.add(fn);
   if (connection?.token !== token) {
     connection?.stop();
@@ -83,8 +98,15 @@ function handleEvent(block: string) {
     .join('');
   if (!data) return; // a keep-alive comment
   try {
-    const { caseId } = JSON.parse(data) as { caseId: number };
-    if (typeof caseId === 'number') listeners.forEach((fn) => fn(caseId));
+    const raw = JSON.parse(data) as { caseId?: unknown; kind?: unknown; role?: unknown };
+    if (typeof raw.caseId !== 'number') return;
+    let event: LiveEvent;
+    if (raw.kind === undefined) event = { caseId: raw.caseId, kind: 'case' };
+    else if (raw.kind === 'notes') event = { caseId: raw.caseId, kind: 'notes' };
+    else if (raw.kind === 'typing' && (raw.role === 'agent' || raw.role === 'customer'))
+      event = { caseId: raw.caseId, kind: 'typing', role: raw.role };
+    else return;
+    listeners.forEach((fn) => fn(event));
   } catch {
     // Ignore anything we do not understand.
   }

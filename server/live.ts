@@ -63,6 +63,27 @@ export function liveAudience(
   return [...all].filter((l) => l.isAgent || l.userId === ownerId);
 }
 
+// Who sees "… is typing": the other side of the conversation, and the other
+// agents (so two agents don't answer at once). Never the person typing, and
+// a customer never sees another customer.
+export function typingAudience<L extends { userId: number; isAgent: boolean }>(
+  all: Iterable<L>,
+  ownerId: number | null,
+  typistId: number,
+  typistIsAgent: boolean
+): L[] {
+  return [...all].filter(
+    (l) =>
+      l.userId !== typistId &&
+      (l.isAgent || (typistIsAgent && l.userId === ownerId))
+  );
+}
+
+function send(to: Iterable<Listener>, event: object) {
+  const message = `data: ${JSON.stringify(event)}\n\n`;
+  for (const l of to) l.res.write(message);
+}
+
 // Tell the open screens that a case changed. Never throws.
 export async function announceCaseChange(caseId: number): Promise<void> {
   if (listeners.size === 0) return;
@@ -73,13 +94,33 @@ export async function announceCaseChange(caseId: number): Promise<void> {
       .input('id', sql.Int, caseId)
       .query('SELECT user_id FROM cases WHERE id = @id');
     const ownerId: number | null = result.recordset[0]?.user_id ?? null;
-    const message = `data: ${JSON.stringify({ caseId })}\n\n`;
-    for (const l of liveAudience(listeners, ownerId) as Listener[]) {
-      l.res.write(message);
-    }
+    send(liveAudience(listeners, ownerId) as Listener[], { caseId });
   } catch (err) {
     console.error('[live] Could not announce a change:', err);
   }
+}
+
+// An internal note was added: agents only, customers never hear of it.
+export function announceNotesChange(caseId: number) {
+  send(
+    [...listeners].filter((l) => l.isAgent),
+    { caseId, kind: 'notes' }
+  );
+}
+
+// Someone is writing a reply. The caller has already looked up the case's
+// owner and checked that the typist may see the case.
+export function announceTyping(
+  caseId: number,
+  ownerId: number,
+  typistId: number,
+  typistIsAgent: boolean
+) {
+  send(typingAudience(listeners, ownerId, typistId, typistIsAgent), {
+    caseId,
+    kind: 'typing',
+    role: typistIsAgent ? 'agent' : 'customer',
+  });
 }
 
 // How many screens are connected (for tests and logs).

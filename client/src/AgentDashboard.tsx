@@ -28,6 +28,8 @@ type Props = {
 
 // How often the case list checks for new or changed cases.
 const REFRESH_MS = 10000;
+// Wait this long after the last key press before searching.
+const SEARCH_DELAY_MS = 300;
 
 const selectClass =
   'min-w-0 rounded-lg border border-slate-200 bg-white/90 px-2 py-1.5 text-xs text-slate-700 outline-none transition focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-200';
@@ -48,6 +50,28 @@ export default function AgentDashboard({
   const [category, setCategory] = useState('');
   // '' = everyone's cases, 'me' = assigned to me, 'unassigned' = nobody's yet
   const [assignee, setAssignee] = useState('');
+  // What is typed in the search box, and the same text once typing pauses.
+  const [searchText, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
+  // '' = any time, '1d', '7d' or '30d'
+  const [created, setCreated] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(searchText.trim()), SEARCH_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
+  const filtering = Boolean(search || created || status || severity || category || assignee);
+
+  function clearFilters() {
+    setSearchText('');
+    setSearch('');
+    setCreated('');
+    setStatus('');
+    setSeverity('');
+    setCategory('');
+    setAssignee('');
+  }
   const [showSettings, setShowSettings] = useState(false);
   const closeSettings = useCallback(() => setShowSettings(false), []);
   const [loading, setLoading] = useState(true);
@@ -94,7 +118,7 @@ export default function AgentDashboard({
     let cancelled = false;
 
     function fetchCases() {
-      listAgentCases(token, { status, severity, category, assignee })
+      listAgentCases(token, { status, severity, category, assignee, q: search, created })
         .then((data) => {
           if (cancelled) return;
           setCases(data);
@@ -146,7 +170,7 @@ export default function AgentDashboard({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [token, status, severity, category, assignee, reloadKey, pushToast, showCase]);
+  }, [token, status, severity, category, assignee, search, created, reloadKey, pushToast, showCase]);
 
   function isNew(c: AgentCaseSummary) {
     return (
@@ -239,7 +263,7 @@ export default function AgentDashboard({
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60 motion-reduce:animate-none" />
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
                 </span>
-                Live queue · {cases.length}
+                {filtering ? 'Matching' : 'Live queue'} · {cases.length}
               </p>
               <div className="flex items-center gap-2">
                 {unreadCases > 0 && (
@@ -263,6 +287,37 @@ export default function AgentDashboard({
                   ↻ Refresh
                 </button>
               </div>
+            </div>
+            <div className="relative">
+              <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-slate-400">
+                🔍
+              </span>
+              <input
+                ref={searchRef}
+                type="search"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setSearchText('');
+                }}
+                maxLength={100}
+                placeholder="Search cases, messages, notes, emails or #id"
+                aria-label="Search cases"
+                className="w-full rounded-lg border border-slate-200 bg-white/90 py-1.5 pr-8 pl-8 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-400/30 dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-100 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchText('');
+                    searchRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md px-1.5 py-0.5 text-xs text-slate-400 transition hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  ✕
+                </button>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-1.5">
               <select
@@ -312,6 +367,28 @@ export default function AgentDashboard({
                 <option value="medium">Medium</option>
                 <option value="low">Low</option>
               </select>
+              <select
+                value={created}
+                onChange={(e) => setCreated(e.target.value)}
+                className={selectClass}
+                aria-label="Filter by date created"
+              >
+                <option value="">Any time</option>
+                <option value="1d">Last 24 hours</option>
+                <option value="7d">Last 7 days</option>
+                <option value="30d">Last 30 days</option>
+              </select>
+              {filtering ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="rounded-lg px-2 py-1.5 text-xs font-medium text-cyan-700 transition hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-500/10"
+                >
+                  ✕ Clear filters
+                </button>
+              ) : (
+                <span />
+              )}
             </div>
           </div>
 
@@ -333,7 +410,16 @@ export default function AgentDashboard({
             )}
             {!loading && !error && cases.length === 0 && (
               <p className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-400 dark:border-white/10">
-                No cases found.
+                {filtering ? 'No cases match your search or filters.' : 'No cases found.'}
+                {filtering && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="mt-2 block w-full text-xs font-medium text-cyan-700 hover:underline dark:text-cyan-300"
+                  >
+                    Clear search and filters
+                  </button>
+                )}
               </p>
             )}
 
