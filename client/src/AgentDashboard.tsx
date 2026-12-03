@@ -9,6 +9,7 @@ import { useToasts } from './useToasts';
 import { findIncreases, useTitleCount } from './useTitleCount';
 import { CATEGORIES, CATEGORY_LABELS, categoryLabel } from './categories';
 import { caseFromAddress, clearCaseFromAddress } from './caseLink';
+import { onCaseChange } from './live';
 import {
   SEVERITY_BAR,
   SEVERITY_CHIP,
@@ -105,7 +106,9 @@ export default function AgentDashboard({
             data.map((c) => [c.id, c.last_customer_message_id ?? 0])
           );
           for (const id of changed) {
-            if (id === selectedRef.current) continue;
+            // The open case's conversation updates by itself, unless the
+            // agent is in another tab.
+            if (id === selectedRef.current && !document.hidden) continue;
             const c = data.find((x) => x.id === id)!;
             pushToast({
               title: `💬 New message on case #${c.id}`,
@@ -134,9 +137,12 @@ export default function AgentDashboard({
       if (document.visibilityState === 'visible') fetchCases();
     }
     document.addEventListener('visibilitychange', onVisible);
+    // And at once when the server says a case changed.
+    const stopLive = onCaseChange(token, () => fetchCases());
 
     return () => {
       cancelled = true;
+      stopLive();
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };

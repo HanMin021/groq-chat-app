@@ -1,4 +1,11 @@
+import { useState } from 'react';
 import type { Toast } from './useToasts';
+import {
+  askForDesktopAlerts,
+  desktopAlertState,
+  isSoundOn,
+  setSoundOn,
+} from './alerts';
 
 // The pop-up alerts from useToasts, stacked in the bottom-right corner.
 export default function ToastStack({
@@ -8,6 +15,8 @@ export default function ToastStack({
   toasts: Toast[];
   onDismiss: (id: number) => void;
 }) {
+  const [sound, setSound] = useState(isSoundOn);
+  const [desktop, setDesktop] = useState(desktopAlertState);
   return (
     <div
       aria-live="polite"
@@ -43,6 +52,28 @@ export default function ToastStack({
                   Open →
                 </button>
               )}
+              <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] font-medium">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSoundOn(!sound);
+                    setSound(!sound);
+                  }}
+                  aria-pressed={sound}
+                  className="text-slate-500 transition hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+                >
+                  {sound ? '🔈 Sound on' : '🔇 Sound off'}
+                </button>
+                {desktop === 'default' && (
+                  <button
+                    type="button"
+                    onClick={async () => setDesktop(await askForDesktopAlerts())}
+                    className="text-rose-600 transition hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-100"
+                  >
+                    🖥 Turn on desktop alerts
+                  </button>
+                )}
+              </div>
             </div>
             <button
               type="button"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { playChime, showDesktopAlert } from './alerts';
 
 // Small pop-up alerts in the corner, e.g. "New message on case #12".
 // Each one closes by itself after a few seconds. Shown by ToastStack.
@@ -31,6 +32,11 @@ export function useToasts() {
       // Newest first; only a few at a time.
       setToasts((prev) => [{ ...toast, id }, ...prev].slice(0, MAX_SHOWN));
       timers.current.set(id, window.setTimeout(() => dismiss(id), SHOW_MS));
+      playChime();
+      showDesktopAlert(toast.title, toast.body, () => {
+        toast.onOpen?.();
+        dismiss(id);
+      });
     },
     [dismiss]
   );

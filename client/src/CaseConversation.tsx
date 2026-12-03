@@ -7,6 +7,7 @@ import {
   suggestCaseReply,
   type CaseMessage,
 } from './api';
+import { onCaseChange } from './live';
 
 type Props = {
   token: string;
@@ -66,8 +67,13 @@ export default function CaseConversation({
 
     refresh();
     const timer = setInterval(refresh, POLL_MS);
+    // At once when the server says this case changed.
+    const stopLive = onCaseChange(token, (id) => {
+      if (id === caseId) void refresh();
+    });
     return () => {
       cancelled = true;
+      stopLive();
       clearInterval(timer);
     };
   }, [token, caseId, viewer, onCountChange]);

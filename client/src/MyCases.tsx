@@ -10,6 +10,7 @@ import ThemeToggle from './ThemeToggle';
 import { categoryLabel } from './categories';
 import { caseFromAddress, clearCaseFromAddress } from './caseLink';
 import { SEVERITY_BAR, SEVERITY_CHIP, STATUS_DOT, STATUS_LABEL } from './caseStyles';
+import { onCaseChange } from './live';
 import { GLASS_CARD, HEADER_BUTTON } from './ui';
 
 type Props = {
@@ -114,7 +115,7 @@ export default function MyCases({ token, onBack, onLogout, initialOpenId }: Prop
             data.map((c) => [c.id, c.unread_replies ?? 0])
           );
           for (const id of replied) {
-            if (id === openRef.current) continue;
+            if (id === openRef.current && !document.hidden) continue;
             const c = data.find((x) => x.id === id)!;
             pushToast({
               title: `💬 Support replied on case #${c.id}`,
@@ -141,9 +142,12 @@ export default function MyCases({ token, onBack, onLogout, initialOpenId }: Prop
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') load();
     }, 10000);
+    // And at once when the server says one of the cases changed.
+    const stopLive = onCaseChange(token, () => load());
 
     return () => {
       cancelled = true;
+      stopLive();
       clearInterval(timer);
     };
   }, [token, pushToast, openCase]);

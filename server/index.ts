@@ -62,6 +62,7 @@ import { getUserProfile } from './users.js';
 import { retryDueEmails } from './notify.js';
 import { checkInbox, inboundSettings } from './inbound.js';
 import { inboundAddress } from './replyAddress.js';
+import { openLiveStream, announceCaseChange } from './live.js';
 import {
   setMessageFeedback,
   rateCase,
@@ -193,6 +194,9 @@ const agentAiLimiter = rateLimit({
 app.use('/auth/login', loginLimiter);
 app.use('/auth/register', registerLimiter);
 app.use('/auth', authRouter);
+
+// Instant updates for the open screens (see live.ts).
+app.get('/live', requireAuth, (req, res) => void openLiveStream(req, res));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
@@ -521,6 +525,7 @@ app.post('/cases', requireAuth, async (req, res) => {
     }
     const created = await createCase(userId, newCase);
     res.status(201).json({ caseNumber: created.id });
+    void announceCaseChange(created.id);
 
     // Emails go out in the background, after the customer has their answer.
     if (created.assignedTo !== null) {
@@ -726,6 +731,7 @@ app.post(
         parsed.data.body
       );
       res.status(201).json(await listCaseMessages(idResult.data));
+      void announceCaseChange(idResult.data);
       // Tell the assigned agent (at most one email per case every 10 minutes).
       notifyCustomerReply(idResult.data);
     } catch (err) {
@@ -844,6 +850,7 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
       return;
     }
     res.json(await getCaseDetail(id));
+    void announceCaseChange(id);
 
     // Email the new assignee, unless they assigned the case to themselves
     // or it was already theirs.
@@ -1222,6 +1229,7 @@ app.post(
       // Replying means the agent has read what the customer wrote.
       await markCaseReadByAgent(idResult.data);
       res.status(201).json(await listCaseMessages(idResult.data));
+      void announceCaseChange(idResult.data);
       // Tell the customer (at most one email per case every 10 minutes).
       notifyAgentReply(idResult.data);
     } catch (err) {

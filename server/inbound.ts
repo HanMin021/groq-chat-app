@@ -15,6 +15,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import sql from 'mssql';
 import { addCaseMessage } from './caseMessages.js';
+import { announceCaseChange } from './live.js';
 import { getPool } from './db.js';
 import { notifyCustomerReply } from './notify.js';
 import {
@@ -144,6 +145,7 @@ const dbDeps: InboundDeps = {
   },
   async addMessage(caseId, customerId, body) {
     await addCaseMessage(caseId, customerId, 'customer', body);
+    void announceCaseChange(caseId);
   },
   notifyAgent(caseId) {
     void notifyCustomerReply(caseId);

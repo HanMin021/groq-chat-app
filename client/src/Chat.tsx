@@ -19,6 +19,7 @@ import {
   type Message,
 } from './api';
 import Sidebar from './Sidebar';
+import { onCaseChange } from './live';
 import CaseForm from './CaseForm';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -150,8 +151,12 @@ export default function Chat({
   useEffect(() => {
     if (isAgent) return;
     let cancelled = false;
+    function checkIfVisible() {
+      if (document.visibilityState === 'visible') check();
+    }
+    // Also runs in a background tab when the server says a case changed,
+    // so the tab title and desktop alert still appear.
     function check() {
-      if (document.visibilityState !== 'visible') return;
       listMyCases(token)
         .then((cases) => {
           if (cancelled) return;
@@ -173,12 +178,14 @@ export default function Chat({
         .catch(() => {});
     }
     check();
-    const timer = setInterval(check, UNREAD_CHECK_MS);
-    document.addEventListener('visibilitychange', check);
+    const timer = setInterval(checkIfVisible, UNREAD_CHECK_MS);
+    document.addEventListener('visibilitychange', checkIfVisible);
+    const stopLive = onCaseChange(token, () => check());
     return () => {
       cancelled = true;
+      stopLive();
       clearInterval(timer);
-      document.removeEventListener('visibilitychange', check);
+      document.removeEventListener('visibilitychange', checkIfVisible);
     };
   }, [token, isAgent, active, pushToast]);
 
