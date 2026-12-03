@@ -8,8 +8,9 @@ import {
   type KbArticle,
   type KnowledgeGap,
 } from './api';
+import SignedInAs, { type Account } from './SignedInAs';
 
-type Props = { token: string; onBack: () => void; onLogout: () => void };
+type Props = { token: string; onBack: () => void; onLogout: () => void; account: Account };
 
 const inputClass =
   'w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:placeholder:text-slate-400';
@@ -17,7 +18,7 @@ const inputClass =
 const smallButton =
   'rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600';
 
-export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
+export default function KnowledgeBase({ token, onBack, onLogout, account }: Props) {
   const [articles, setArticles] = useState<KbArticle[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -192,20 +193,15 @@ export default function KnowledgeBase({ token, onBack, onLogout }: Props) {
 
   return (
     <div className="flex h-screen flex-col bg-slate-50 dark:bg-slate-900">
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
         <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
           Knowledge base
         </h1>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-4">
           <button onClick={onBack} className={smallButton}>
             ← Back
           </button>
-          <button
-            onClick={onLogout}
-            className="text-sm text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-          >
-            Log out
-          </button>
+          <SignedInAs account={account} onLogout={onLogout} />
         </div>
       </header>
 

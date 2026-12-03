@@ -72,7 +72,7 @@ export async function listCasesForUser(userId: number) {
     .input('userId', sql.Int, userId)
     .query(
       `SELECT c.id, c.title, c.description, c.severity, c.status, c.category,
-              c.created_at, c.updated_at, c.rating, c.rating_comment,
+              c.created_at, c.updated_at, c.rating, c.rating_comment, c.merged_into,
               (SELECT COUNT(*) FROM case_messages m
                WHERE m.case_id = c.id AND m.sender_role = 'agent'
                  AND (c.customer_read_at IS NULL OR m.created_at > c.customer_read_at)
@@ -275,7 +275,7 @@ export async function markCaseReadByAgent(caseId: number): Promise<void> {
     .query('UPDATE cases SET agent_read_at = SYSUTCDATETIME() WHERE id = @id');
 }
 
-export async function listAllCases(filter: {
+export type CaseFilter = {
   status?: string;
   severity?: string;
   category?: string;
@@ -286,17 +286,13 @@ export async function listAllCases(filter: {
   search?: string;
   // Only cases created in the last this many days.
   createdWithinDays?: number;
-}) {
-  const pool = await getPool();
-  // unread_messages: customer messages no agent has read yet.
-  // last_customer_message_id: lets the dashboard notice a new message.
-  const unread = (await hasAgentReadColumn())
-    ? `(SELECT COUNT(*) FROM case_messages m
-        WHERE m.case_id = c.id AND m.sender_role = 'customer'
-          AND (c.agent_read_at IS NULL OR m.created_at > c.agent_read_at))`
-    : '0';
-  const result = await pool
-    .request()
+};
+
+// Adds the filter's values to a request and returns the matching WHERE
+// conditions. The query must call the case "c" and its customer "u".
+// Shared by the case list and the spreadsheet export, so both show the same cases.
+export function caseFilterSql(request: sql.Request, filter: CaseFilter): string {
+  request
     .input('status', sql.NVarChar(20), filter.status ?? null)
     .input('severity', sql.NVarChar(20), filter.severity ?? null)
     .input('category', sql.NVarChar(40), filter.category ?? null)
@@ -308,17 +304,8 @@ export async function listAllCases(filter: {
     .input('unassigned', sql.Bit, filter.assignee === 'unassigned')
     .input('search', sql.NVarChar(400), filter.search ? likeContains(filter.search) : null)
     .input('caseNumber', sql.Int, filter.search ? caseNumberIn(filter.search) : null)
-    .input('days', sql.Int, filter.createdWithinDays ?? null)
-    .query(
-      `SELECT c.id, c.title, c.severity, c.status, c.category, c.created_at, c.assigned_to,
-              u.email AS customer_email, a.email AS assigned_email,
-              ${unread} AS unread_messages,
-              (SELECT MAX(m.id) FROM case_messages m
-               WHERE m.case_id = c.id AND m.sender_role = 'customer') AS last_customer_message_id
-       FROM cases c
-       JOIN users u ON u.id = c.user_id
-       LEFT JOIN users a ON a.id = c.assigned_to
-       WHERE (@status IS NULL OR c.status = @status)
+    .input('days', sql.Int, filter.createdWithinDays ?? null);
+  return `(@status IS NULL OR c.status = @status)
          AND (@severity IS NULL OR c.severity = @severity)
          AND (@category IS NULL OR c.category = @category)
          AND (@assignee IS NULL OR c.assigned_to = @assignee)
@@ -332,7 +319,31 @@ export async function listAllCases(filter: {
               OR EXISTS (SELECT 1 FROM case_messages m
                          WHERE m.case_id = c.id AND m.body LIKE @search)
               OR EXISTS (SELECT 1 FROM case_notes n
-                         WHERE n.case_id = c.id AND n.note LIKE @search))
+                         WHERE n.case_id = c.id AND n.note LIKE @search))`;
+}
+
+export async function listAllCases(filter: CaseFilter) {
+  const pool = await getPool();
+  // unread_messages: customer messages no agent has read yet.
+  // last_customer_message_id: lets the dashboard notice a new message.
+  const unread = (await hasAgentReadColumn())
+    ? `(SELECT COUNT(*) FROM case_messages m
+        WHERE m.case_id = c.id AND m.sender_role = 'customer'
+          AND (c.agent_read_at IS NULL OR m.created_at > c.agent_read_at))`
+    : '0';
+  const request = pool.request();
+  const where = caseFilterSql(request, filter);
+  const result = await request
+    .query(
+      `SELECT c.id, c.title, c.severity, c.status, c.category, c.created_at, c.assigned_to,
+              c.merged_into, u.email AS customer_email, a.email AS assigned_email,
+              ${unread} AS unread_messages,
+              (SELECT MAX(m.id) FROM case_messages m
+               WHERE m.case_id = c.id AND m.sender_role = 'customer') AS last_customer_message_id
+       FROM cases c
+       JOIN users u ON u.id = c.user_id
+       LEFT JOIN users a ON a.id = c.assigned_to
+       WHERE ${where}
        ORDER BY CASE c.severity
                   WHEN 'urgent' THEN 1
                   WHEN 'high' THEN 2
@@ -353,7 +364,7 @@ export async function getCaseDetail(caseId: number) {
     .query(
       `SELECT c.id, c.title, c.description, c.severity, c.status,
               c.created_at, c.updated_at, c.conversation_id, c.assigned_to,
-              c.rating, c.rating_comment, c.rated_at, c.category,
+              c.rating, c.rating_comment, c.rated_at, c.category, c.merged_into,
               u.email AS customer_email, a.email AS assigned_email
        FROM cases c
        JOIN users u ON u.id = c.user_id

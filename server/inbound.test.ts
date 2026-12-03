@@ -236,6 +236,41 @@ describe('files attached to email replies', () => {
     expect(acceptedFiles(many)).toHaveLength(5);
   });
 
+  it('adds a reply to a merged duplicate to the case it was merged into', async () => {
+    const added: number[] = [];
+    const recordedFor: (number | null)[] = [];
+    const deps: InboundDeps = {
+      alreadyHandled: async () => false,
+      record: async (_id, caseId) => {
+        recordedFor.push(caseId);
+      },
+      getCase: async (caseId) =>
+        caseId === 18
+          ? { customerId: 2, customerEmail: 'me+customer2@gmail.com', status: 'closed', mergedInto: 17 }
+          : caseId === 17
+            ? { customerId: 2, customerEmail: 'me+customer2@gmail.com', status: 'open', mergedInto: null }
+            : null,
+      addMessage: async (caseId) => {
+        added.push(caseId);
+      },
+      notifyAgent: () => {},
+    };
+    const result = await handleInboundEmail(
+      {
+        messageId: '<to-merged@mail>',
+        from: 'me@gmail.com',
+        recipients: [caseReplyAddress(18, 'me@gmail.com')!],
+        references: [],
+        text: 'Still broken',
+        autoSubmitted: false,
+      },
+      deps
+    );
+    expect(result).toBe('added');
+    expect(added).toEqual([17]);
+    expect(recordedFor).toEqual([17]);
+  });
+
   it('adds a reply that has only a file', async () => {
     const added: { body: string; files: number }[] = [];
     const deps: InboundDeps = {

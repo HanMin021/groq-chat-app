@@ -34,6 +34,8 @@ export default function App() {
   );
   // null until the server has said who is logged in.
   const [role, setRole] = useState<'customer' | 'agent' | null>(null);
+  // The logged-in email, shown next to Log out.
+  const [email, setEmail] = useState('');
   const isAgent = role === 'agent';
   const [view, setView] = useState<
     'chat' | 'agent' | 'mycases' | 'kb' | 'insights'
@@ -53,6 +55,7 @@ export default function App() {
       .then((me) => {
         if (cancelled) return;
         setRole(me.role);
+        setEmail(me.email);
         setView(
           me.role === 'agent' ? 'agent' : caseFromAddress() ? 'mycases' : 'chat'
         );
@@ -74,6 +77,7 @@ export default function App() {
     sessionStorage.removeItem('token');
     setToken(null);
     setRole(null);
+    setEmail('');
     setView('chat');
   }
 
@@ -112,6 +116,8 @@ export default function App() {
     );
   }
 
+  const account = { email, role };
+
   // Agent screens are only for agents, and "My cases" only for customers.
   let shown = view;
   if ((view === 'agent' || view === 'kb' || view === 'insights') && !isAgent) {
@@ -127,6 +133,7 @@ export default function App() {
         <Chat
           token={token}
           onLogout={handleLogout}
+          account={account}
           isAgent={isAgent}
           onOpenAgent={() => setView('agent')}
           onOpenMyCases={
@@ -150,6 +157,7 @@ export default function App() {
           token={token}
           onTryAssistant={() => setView('chat')}
           onLogout={handleLogout}
+          account={account}
           onOpenKb={() => setView('kb')}
           onOpenInsights={() => setView('insights')}
         />
@@ -160,6 +168,7 @@ export default function App() {
           token={token}
           onBack={() => setView('agent')}
           onLogout={handleLogout}
+          account={account}
           onOpenKb={() => setView('kb')}
         />
       )}
@@ -169,6 +178,7 @@ export default function App() {
           token={token}
           onBack={() => setView('agent')}
           onLogout={handleLogout}
+          account={account}
         />
       )}
 
@@ -178,6 +188,7 @@ export default function App() {
           initialOpenId={focusCaseId}
           onBack={() => setView('chat')}
           onLogout={handleLogout}
+          account={account}
         />
       )}
     </>

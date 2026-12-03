@@ -83,7 +83,13 @@ export type InboundDeps = {
   record: (messageId: string, caseId: number | null, result: InboundResult) => Promise<void>;
   getCase: (
     caseId: number
-  ) => Promise<{ customerId: number; customerEmail: string; status: string } | null>;
+  ) => Promise<{
+    customerId: number;
+    customerEmail: string;
+    status: string;
+    // Set when this case was merged into another one.
+    mergedInto?: number | null;
+  } | null>;
   addMessage: (
     caseId: number,
     customerId: number,
@@ -115,7 +121,7 @@ export async function handleInboundEmail(
     return result;
   };
 
-  const caseId =
+  let caseId =
     [
       ...replyAddresses.map(caseFromReplyAddress),
       ...caseReferences.map(caseFromReference),
@@ -123,8 +129,16 @@ export async function handleInboundEmail(
   if (caseId === null) return finish(null, 'bad-code');
   if (mail.autoSubmitted) return finish(caseId, 'automatic');
 
-  const c = await deps.getCase(caseId);
+  let c = await deps.getCase(caseId);
   if (!c) return finish(caseId, 'no-case');
+  // A reply to a duplicate that was merged goes to the case it was merged into.
+  if (c.mergedInto) {
+    const main = await deps.getCase(c.mergedInto);
+    if (main) {
+      caseId = c.mergedInto;
+      c = main;
+    }
+  }
   if (!sameMailbox(mail.from, c.customerEmail)) return finish(caseId, 'wrong-sender');
   if (c.status === 'closed') return finish(caseId, 'case-closed');
 
@@ -170,7 +184,8 @@ const dbDeps: InboundDeps = {
       .request()
       .input('id', sql.Int, caseId)
       .query(
-        `SELECT c.user_id AS customerId, u.email AS customerEmail, c.status
+        `SELECT c.user_id AS customerId, u.email AS customerEmail, c.status,
+                c.merged_into AS mergedInto
          FROM cases c JOIN users u ON u.id = c.user_id
          WHERE c.id = @id`
       );

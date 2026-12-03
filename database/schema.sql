@@ -258,6 +258,14 @@ IF COL_LENGTH('dbo.case_messages', 'english_body') IS NULL
   ALTER TABLE dbo.case_messages ADD english_body NVARCHAR(MAX) NULL;
 GO
 
+/* ---------- merged duplicate cases (added later) ----------
+   merged_into: the case this duplicate was merged into (its messages, files
+   and notes were moved there). NULL = not merged. */
+IF COL_LENGTH('dbo.cases', 'merged_into') IS NULL
+  ALTER TABLE dbo.cases ADD merged_into INT NULL
+    CONSTRAINT FK_cases_merged_into REFERENCES dbo.cases(id);
+GO
+
 /* ---------- indexes (speed only, they do not change behaviour) ---------- */
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_knowledge_gaps_open' AND object_id = OBJECT_ID(N'dbo.knowledge_gaps'))
   CREATE INDEX IX_knowledge_gaps_open ON dbo.knowledge_gaps (resolved_at, id);
@@ -279,6 +287,8 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_case_events_case' AND 
   CREATE INDEX IX_case_events_case ON dbo.case_events (case_id, id);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_password_resets_user' AND object_id = OBJECT_ID(N'dbo.password_resets'))
   CREATE INDEX IX_password_resets_user ON dbo.password_resets (user_id);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_cases_merged_into' AND object_id = OBJECT_ID(N'dbo.cases'))
+  CREATE INDEX IX_cases_merged_into ON dbo.cases (merged_into);
 GO
 
 /* ---------- starter knowledge base articles (SAMPLE content) ----------

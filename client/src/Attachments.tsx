@@ -1,20 +1,9 @@
 import { useEffect, useState } from 'react';
 import { downloadAttachment, type Attachment } from './api';
-import { fileIcon, formatSize } from './files';
+import { fileIcon, formatSize, saveBlob } from './files';
 
 // Files attached to a case message: pictures as small previews, other
 // files as a chip that downloads the file.
-
-function saveBlob(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
 
 function ImagePreview({ token, file, mine }: { token: string; file: Attachment; mine: boolean }) {
   const [url, setUrl] = useState<string | null>(null);

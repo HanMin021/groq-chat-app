@@ -216,6 +216,26 @@ export function agentReplyEmail(
   );
 }
 
+// A duplicate case was merged into another one. c is the main case.
+export function caseMergedEmail(
+  to: string,
+  c: CaseForEmail,
+  duplicateId: number,
+  appUrl: string,
+  replyTo?: string
+): Email {
+  return caseEmail(
+    to,
+    `Your case #${duplicateId} is now part of case #${c.id}: ${c.title}`,
+    `Your case #${duplicateId} was about the same problem as case #${c.id}, so we have combined them. ` +
+      `All your messages and files are now in case #${c.id}. Please continue there.`,
+    c,
+    appUrl,
+    'customer',
+    customerReplyTo(c, replyTo)
+  );
+}
+
 // ---------- Sending ----------
 
 let transportPromise: Promise<Transporter | null> | undefined;
@@ -377,6 +397,15 @@ export function notifyCaseStatusChanged(caseId: number): Promise<void> {
     const c = await getCaseForEmail(caseId);
     if (!c?.customerEmail) return;
     await send(caseStatusEmail(c.customerEmail, c, appUrl(), caseReplyAddress(c.id)));
+  });
+}
+
+// A duplicate case was merged into targetId: tell the customer.
+export function notifyCaseMerged(duplicateId: number, targetId: number): Promise<void> {
+  return inBackground(async () => {
+    const c = await getCaseForEmail(targetId);
+    if (!c?.customerEmail) return;
+    await send(caseMergedEmail(c.customerEmail, c, duplicateId, appUrl(), caseReplyAddress(c.id)));
   });
 }
 

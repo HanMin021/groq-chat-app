@@ -47,6 +47,19 @@ function describe(item: HistoryItem): { icon: string; title: string; text?: stri
       };
     case 'note':
       return { icon: '🔒', title: `${who} added an internal note`, text: item.detail ?? undefined };
+    case 'merged_into':
+      return { icon: '🔀', title: `${who} merged this case into case #${item.detail}` };
+    case 'merged_in': {
+      // "18:Title of case 18"
+      const colon = (item.detail ?? '').indexOf(':');
+      const id = colon > 0 ? item.detail!.slice(0, colon) : item.detail;
+      const title = colon > 0 ? item.detail!.slice(colon + 1) : undefined;
+      return {
+        icon: '🔀',
+        title: `${who} merged case #${id} into this case (its messages, files and notes are now here)`,
+        text: title || undefined,
+      };
+    }
     case 'message': {
       const files = item.files > 0 ? ` with ${item.files} ${item.files === 1 ? 'file' : 'files'}` : '';
       return {

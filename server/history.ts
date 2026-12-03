@@ -6,7 +6,7 @@ import { getPool } from './db.js';
 // as they happen. Opening the case, messages, notes and files are already
 // in their own tables, so they are read from there.
 
-export type CaseEventKind = 'status' | 'assigned' | 'category' | 'rated';
+export type CaseEventKind = 'status' | 'assigned' | 'category' | 'rated' | 'merged_into' | 'merged_in';
 
 // Saves one change. Never throws: history must not break the change itself.
 export async function logCaseEvent(

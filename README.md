@@ -31,6 +31,8 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - History tab on each case: who opened it, status, category and assignment changes, replies, notes, files and the rating, with times.
 - Automatic translation: a customer message in another language (Malay, Chinese...) shows an English machine translation, and the agent can translate their reply into the customer's language before sending. Customers only see the reply in their language.
 - Saved replies shared by all agents, search across cases (messages, notes, emails, #id) and a date filter.
+- Merge duplicate cases: when a customer opened two cases about the same problem, "Merge into another case" moves the messages, files and notes into the main case and closes the duplicate (it cannot be undone). Likely duplicates are pointed out on the case. The customer is emailed, and email replies to the old case go to the main one.
+- Export to Excel: "Export" downloads the cases in the list (with the current search and filters) as an .xlsx file: one row per case (times to first reply and to resolve, rating, messages, files, language) and a Summary sheet with totals per agent, category and status.
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
 - Cases have a category (login, audio, routing, reports, upgrades, licences, other). Each agent picks the categories they handle under "My skills", and a new case is assigned to the matching agent with the fewest open cases.
@@ -46,7 +48,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Customers never receive agent email addresses.
 - Attached files: only allowed types, checked by their content (not just their name), always downloaded rather than opened as a web page, and visible only to agents and the case's customer.
 - Password reset links are stored only as a hash, work once and expire; the "forgot password" answer is the same whether or not the email has an account.
-- 182 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 206 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 

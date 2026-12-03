@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { getInsights, type Insights as InsightsData } from './api';
+import SignedInAs, { type Account } from './SignedInAs';
 
 type Props = {
   token: string;
   onBack: () => void;
   onLogout: () => void;
+  account: Account;
   onOpenKb: () => void;
 };
 
@@ -229,7 +231,7 @@ function PerDayChart({ perDay }: { perDay: InsightsData['perDay'] }) {
   );
 }
 
-export default function Insights({ token, onBack, onLogout, onOpenKb }: Props) {
+export default function Insights({ token, onBack, onLogout, account, onOpenKb }: Props) {
   const [days, setDays] = useState<number>(30);
   const [data, setData] = useState<InsightsData | null>(null);
   const [error, setError] = useState('');
@@ -260,23 +262,18 @@ export default function Insights({ token, onBack, onLogout, onOpenKb }: Props) {
 
   return (
     <div className="flex h-screen flex-col bg-slate-50 dark:bg-slate-900">
-      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-6 py-3 dark:border-slate-700 dark:bg-slate-800">
         <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
           Insights
         </h1>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-4">
           <button
             onClick={onBack}
             className="rounded-lg bg-slate-100 px-3 py-1 text-sm font-medium text-slate-600 transition hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
           >
             ← Back to dashboard
           </button>
-          <button
-            onClick={onLogout}
-            className="text-sm text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
-          >
-            Log out
-          </button>
+          <SignedInAs account={account} onLogout={onLogout} />
         </div>
       </header>
 

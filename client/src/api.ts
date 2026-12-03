@@ -203,6 +203,8 @@ export type AgentCaseSummary = {
   unread_messages?: number;
   // The newest customer message, so the dashboard notices a new one.
   last_customer_message_id?: number | null;
+  // Set when this case was merged into another one (it is then closed).
+  merged_into?: number | null;
 };
 
 export type AgentCaseDetail = {
@@ -230,20 +232,19 @@ export function getMe(token: string) {
   return request<UserProfile>('/me', {}, token);
 }
 
-export function listAgentCases(
-  token: string,
-  filter: {
-    status?: string;
-    severity?: string;
-    category?: string;
-    // 'me' = assigned to me, 'unassigned' = nobody's yet
-    assignee?: string;
-    // Words to look for; '#17' finds case 17.
-    q?: string;
-    // '1d', '7d' or '30d': created within the last day, week or month.
-    created?: string;
-  }
-) {
+export type CaseListFilter = {
+  status?: string;
+  severity?: string;
+  category?: string;
+  // 'me' = assigned to me, 'unassigned' = nobody's yet
+  assignee?: string;
+  // Words to look for; '#17' finds case 17.
+  q?: string;
+  // '1d', '7d' or '30d': created within the last day, week or month.
+  created?: string;
+};
+
+function caseFilterParams(filter: CaseListFilter): URLSearchParams {
   const params = new URLSearchParams();
   if (filter.status) params.set('status', filter.status);
   if (filter.severity) params.set('severity', filter.severity);
@@ -251,7 +252,11 @@ export function listAgentCases(
   if (filter.assignee) params.set('assignee', filter.assignee);
   if (filter.q) params.set('q', filter.q);
   if (filter.created) params.set('created', filter.created);
-  const query = params.toString();
+  return params;
+}
+
+export function listAgentCases(token: string, filter: CaseListFilter) {
+  const query = caseFilterParams(filter).toString();
   return request<AgentCaseSummary[]>(
     `/agent/cases${query ? `?${query}` : ''}`,
     {},
@@ -275,6 +280,53 @@ export function updateAgentCase(
   return request<AgentCaseDetail>(
     `/agent/cases/${caseId}`,
     { method: 'PATCH', body: JSON.stringify(changes) },
+    token
+  );
+}
+
+// The cases matching the list's filters, as an Excel file.
+export async function downloadCasesReport(
+  token: string,
+  filter: CaseListFilter
+): Promise<{ blob: Blob; fileName: string }> {
+  const params = caseFilterParams(filter);
+  // Dates in the file are shown in the agent's own time zone.
+  params.set('tz', String(-new Date().getTimezoneOffset()));
+  const res = await fetch(`${API_URL}/agent/reports/cases.xlsx?${params}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401) onUnauthorized?.();
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error ?? 'Could not download the report');
+  }
+  // Named after today's date where the agent is (the browser hides the
+  // server's file name from the page, as the server is on another address).
+  const d = new Date();
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return { blob: await res.blob(), fileName: `cases-${day}.xlsx` };
+}
+
+// ---------- Merging duplicate cases (agents) ----------
+
+export type MergeCandidate = {
+  id: number;
+  title: string;
+  status: CaseStatus;
+  created_at: string;
+  // Its title and description look like the same problem.
+  likely_duplicate: boolean;
+};
+
+export function listMergeCandidates(token: string, caseId: number) {
+  return request<MergeCandidate[]>(`/agent/cases/${caseId}/merge-candidates`, {}, token);
+}
+
+// Moves everything from caseId into another case and closes caseId.
+export function mergeCase(token: string, caseId: number, into: number) {
+  return request<{ mergedInto: number; movedMessages: number; movedNotes: number }>(
+    `/agent/cases/${caseId}/merge`,
+    { method: 'POST', body: JSON.stringify({ into }) },
     token
   );
 }
@@ -310,6 +362,8 @@ export type MyCase = {
   category: CaseCategory;
   // Agent messages the customer has not opened yet.
   unread_replies: number;
+  // Set when this case was merged into another one.
+  merged_into: number | null;
 };
 
 export function listMyCases(token: string) {
@@ -433,7 +487,16 @@ export function translateCaseMessages(token: string, caseId: number) {
 // ---------- Case history (agents) ----------
 
 export type HistoryItem = {
-  kind: 'created' | 'status' | 'assigned' | 'category' | 'rated' | 'message' | 'note';
+  kind:
+    | 'created'
+    | 'status'
+    | 'assigned'
+    | 'category'
+    | 'rated'
+    | 'message'
+    | 'note'
+    | 'merged_into'
+    | 'merged_in';
   at: string;
   actor: string | null;
   actor_role: 'customer' | 'agent' | null;

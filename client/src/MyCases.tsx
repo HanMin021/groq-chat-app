@@ -12,11 +12,13 @@ import { caseFromAddress, clearCaseFromAddress } from './caseLink';
 import { SEVERITY_BAR, SEVERITY_CHIP, STATUS_DOT, STATUS_LABEL } from './caseStyles';
 import { onCaseChange } from './live';
 import { GLASS_CARD, HEADER_BUTTON } from './ui';
+import SignedInAs, { type Account } from './SignedInAs';
 
 type Props = {
   token: string;
   onBack: () => void;
   onLogout: () => void;
+  account: Account;
   // Open this case's messages straight away (from a "new reply" pop-up).
   initialOpenId?: number | null;
 };
@@ -60,7 +62,7 @@ function StatusTracker({ status }: { status: string }) {
   );
 }
 
-export default function MyCases({ token, onBack, onLogout, initialOpenId }: Props) {
+export default function MyCases({ token, onBack, onLogout, account, initialOpenId }: Props) {
   const [cases, setCases] = useState<MyCase[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -196,12 +198,7 @@ export default function MyCases({ token, onBack, onLogout, initialOpenId }: Prop
             ← <span className="hidden sm:inline">Back to chat</span>
             <span className="sm:hidden">Chat</span>
           </button>
-          <button
-            onClick={onLogout}
-            className="px-1.5 text-sm whitespace-nowrap text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-          >
-            Log out
-          </button>
+          <SignedInAs account={account} onLogout={onLogout} />
         </div>
       </header>
 
@@ -299,7 +296,25 @@ export default function MyCases({ token, onBack, onLogout, initialOpenId }: Prop
                 {c.description}
               </p>
 
-              <StatusTracker status={c.status} />
+              {c.merged_into ? (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-300/60 bg-violet-50 px-3 py-2.5 text-sm text-violet-900 dark:border-violet-500/30 dark:bg-violet-950/30 dark:text-violet-100">
+                  <span>
+                    🔀 This case was about the same problem as case #{c.merged_into}, so we combined
+                    them. Your messages and files are in case #{c.merged_into} now.
+                  </span>
+                  {cases.some((x) => x.id === c.merged_into) && (
+                    <button
+                      type="button"
+                      onClick={() => openCase(c.merged_into, true)}
+                      className="rounded-lg bg-violet-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-violet-500"
+                    >
+                      Go to case #{c.merged_into} →
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <StatusTracker status={c.status} />
+              )}
 
               <p className="mt-3 text-xs text-slate-400">
                 {categoryLabel(c.category)} · Opened{' '}
@@ -307,7 +322,7 @@ export default function MyCases({ token, onBack, onLogout, initialOpenId }: Prop
                 {new Date(c.updated_at).toLocaleString()}
               </p>
 
-              {(c.status === 'resolved' || c.status === 'closed') && (
+              {(c.status === 'resolved' || c.status === 'closed') && !c.merged_into && (
                 <CaseRating
                   token={token}
                   caseItem={c}
@@ -317,25 +332,27 @@ export default function MyCases({ token, onBack, onLogout, initialOpenId }: Prop
                 />
               )}
 
-              <button
-                onClick={() => openCase(openId === c.id ? null : c.id)}
-                aria-expanded={openId === c.id}
-                className={`mt-4 rounded-xl px-3.5 py-1.5 text-sm font-medium transition ${
-                  unreadOf(c) > 0
-                    ? 'bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow-[0_6px_18px_-8px_rgba(244,63,94,0.9)] hover:brightness-110'
-                    : openId === c.id
-                      ? 'border border-cyan-400/60 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-                      : 'border border-slate-200 bg-white/70 text-slate-600 hover:border-cyan-400/60 hover:text-slate-900 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white'
-                }`}
-              >
-                {openId === c.id
-                  ? 'Hide messages'
-                  : unreadOf(c) > 0
-                    ? '💬 Read the new reply'
-                    : '💬 Messages'}
-              </button>
+              {!c.merged_into && (
+                <button
+                  onClick={() => openCase(openId === c.id ? null : c.id)}
+                  aria-expanded={openId === c.id}
+                  className={`mt-4 rounded-xl px-3.5 py-1.5 text-sm font-medium transition ${
+                    unreadOf(c) > 0
+                      ? 'bg-gradient-to-r from-rose-500 to-pink-500 text-white shadow-[0_6px_18px_-8px_rgba(244,63,94,0.9)] hover:brightness-110'
+                      : openId === c.id
+                        ? 'border border-cyan-400/60 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                        : 'border border-slate-200 bg-white/70 text-slate-600 hover:border-cyan-400/60 hover:text-slate-900 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:text-white'
+                  }`}
+                >
+                  {openId === c.id
+                    ? 'Hide messages'
+                    : unreadOf(c) > 0
+                      ? '💬 Read the new reply'
+                      : '💬 Messages'}
+                </button>
+              )}
 
-              {openId === c.id && (
+              {openId === c.id && !c.merged_into && (
                 <div className="mt-3">
                   <CaseConversation
                     token={token}

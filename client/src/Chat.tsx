@@ -31,6 +31,7 @@ import { HEADER_BUTTON } from './ui';
 import ToastStack from './Toasts';
 import { useToasts } from './useToasts';
 import { findIncreases, useTitleCount } from './useTitleCount';
+import SignedInAs, { type Account } from './SignedInAs';
 
 // The server accepts messages of up to 4000 characters.
 const MAX_MESSAGE_LENGTH = 4000;
@@ -52,6 +53,7 @@ const FEATURES = ['4 languages', 'Voice input', 'Hand-off to a human agent'];
 type Props = {
   token: string;
   onLogout: () => void;
+  account: Account;
   isAgent?: boolean;
   onOpenAgent?: () => void;
   onOpenMyCases?: () => void;
@@ -64,6 +66,7 @@ type Props = {
 export default function Chat({
   token,
   onLogout,
+  account,
   isAgent,
   onOpenAgent,
   onOpenMyCases,
@@ -374,7 +377,7 @@ export default function Chat({
         onCloseMobile={() => setSidebarOpen(false)}
       />
       <div className="relative flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-2 border-b border-slate-200/80 bg-white/70 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3 dark:border-white/10 dark:bg-slate-950/70">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/70 px-3 py-2.5 backdrop-blur-md sm:px-6 sm:py-3 dark:border-white/10 dark:bg-slate-950/70">
           <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
             {/* Phones: the chat list opens as a drawer */}
             <button
@@ -401,7 +404,7 @@ export default function Chat({
             </div>
           </div>
           {/* On phones the buttons show only their icons */}
-          <div className="flex items-center gap-1.5 sm:gap-3">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-3">
             {speechOutputSupported && (
               <button
                 onClick={() => {
@@ -459,12 +462,7 @@ export default function Chat({
               </button>
             )}
             <ThemeToggle />
-            <button
-              onClick={onLogout}
-              className="px-1.5 text-sm whitespace-nowrap text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-            >
-              Log out
-            </button>
+            <SignedInAs account={account} onLogout={onLogout} />
           </div>
         </header>
 

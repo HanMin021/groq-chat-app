@@ -44,6 +44,7 @@ import {
   CASE_FORM_TOOL,
   CASE_STATUSES,
   listAllCases,
+  type CaseFilter,
   getCaseDetail,
   setCaseStatus,
   assignCase,
@@ -80,6 +81,7 @@ import {
   notifyAgentReply,
   notifyCaseAssigned,
   notifyCaseStatusChanged,
+  notifyCaseMerged,
   notifyCustomerReply,
   notifyUrgentUnassigned,
 } from './notify.js';
@@ -118,6 +120,8 @@ import {
   renameConversationSchema,
   savedReplySchema,
   caseSearchSchema,
+  mergeCaseSchema,
+  reportTzSchema,
   CREATED_WITHIN_DAYS,
   sendCaseMessageSchema,
   translateReplySchema,
@@ -136,6 +140,8 @@ import {
   unsentBelongTo,
 } from './attachments.js';
 import { getCaseHistory, logCaseEvent } from './history.js';
+import { listMergeCandidates, mergeCases } from './merge.js';
+import { buildReportWorkbook, loadReportRows, reportFileName, STATUS_NAMES, CATEGORY_NAMES } from './reports.js';
 import {
   translateCustomerMessage,
   translateReply,
@@ -810,26 +816,24 @@ app.post(
 
 const SEVERITY_VALUES = ['low', 'medium', 'high', 'urgent'];
 
-app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
+// Reads the case list filters from the address (?status=open&q=...).
+// Used by the case list and the spreadsheet export.
+function caseFilterFromQuery(
+  query: express.Request['query'],
+  userId: number
+): { filter: CaseFilter; description: string } | { error: string } {
   const status =
-    typeof req.query.status === 'string' && req.query.status !== ''
-      ? req.query.status
-      : undefined;
+    typeof query.status === 'string' && query.status !== '' ? query.status : undefined;
   const severity =
-    typeof req.query.severity === 'string' && req.query.severity !== ''
-      ? req.query.severity
-      : undefined;
+    typeof query.severity === 'string' && query.severity !== '' ? query.severity : undefined;
   const category =
-    typeof req.query.category === 'string' && req.query.category !== ''
-      ? req.query.category
-      : undefined;
+    typeof query.category === 'string' && query.category !== '' ? query.category : undefined;
   // "me" = cases assigned to the agent asking; "unassigned" = nobody's yet.
-  const assigneeParam =
-    typeof req.query.assignee === 'string' ? req.query.assignee : '';
+  const assigneeParam = typeof query.assignee === 'string' ? query.assignee : '';
 
   const search = caseSearchSchema.safeParse({
-    q: typeof req.query.q === 'string' ? req.query.q : undefined,
-    created: typeof req.query.created === 'string' ? req.query.created : undefined,
+    q: typeof query.q === 'string' ? query.q : undefined,
+    created: typeof query.created === 'string' ? query.created : undefined,
   });
 
   if (
@@ -838,32 +842,49 @@ app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
     (category && !isCategory(category)) ||
     !['', 'me', 'unassigned'].includes(assigneeParam)
   ) {
-    res.status(400).json({ error: 'Invalid filter' });
-    return;
+    return { error: 'Invalid filter' };
   }
-  if (!search.success) {
-    res.status(400).json({ error: validationMessage(search.error) });
-    return;
-  }
+  if (!search.success) return { error: validationMessage(search.error) };
   const created = search.data.created;
   const assignee =
     assigneeParam === 'me'
-      ? (res.locals.userId as number)
+      ? userId
       : assigneeParam === 'unassigned'
         ? ('unassigned' as const)
         : undefined;
 
+  // In words, for the top of the spreadsheet.
+  const parts = [
+    status && `Status: ${STATUS_NAMES[status] ?? status}`,
+    severity && `Severity: ${severity}`,
+    category && `Category: ${CATEGORY_NAMES[category] ?? category}`,
+    assigneeParam === 'me' && 'Assigned to me',
+    assigneeParam === 'unassigned' && 'Unassigned',
+    created && `Opened in the last ${CREATED_WITHIN_DAYS[created]} ${CREATED_WITHIN_DAYS[created] === 1 ? 'day' : 'days'}`,
+    search.data.q && `Search: "${search.data.q}"`,
+  ].filter(Boolean);
+
+  return {
+    filter: {
+      status,
+      severity,
+      category,
+      assignee,
+      search: search.data.q,
+      createdWithinDays: created ? CREATED_WITHIN_DAYS[created] : undefined,
+    },
+    description: parts.length > 0 ? parts.join(' · ') : 'None (all cases)',
+  };
+}
+
+app.get('/agent/cases', requireAuth, requireAgent, async (req, res) => {
+  const parsed = caseFilterFromQuery(req.query, res.locals.userId as number);
+  if ('error' in parsed) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
   try {
-    res.json(
-      await listAllCases({
-        status,
-        severity,
-        category,
-        assignee,
-        search: search.data.q,
-        createdWithinDays: created ? CREATED_WITHIN_DAYS[created] : undefined,
-      })
-    );
+    res.json(await listAllCases(parsed.filter));
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load cases' });
@@ -876,6 +897,98 @@ app.get('/agent/agents', requireAuth, requireAgent, async (_req, res) => {
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to load agents' });
+  }
+});
+
+// ---------- Agent: spreadsheet report ----------
+
+const reportLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many downloads. Please wait a moment.' },
+});
+
+// The cases matching the list's filters, as an Excel file.
+app.get('/agent/reports/cases.xlsx', requireAuth, requireAgent, reportLimiter, async (req, res) => {
+  const parsed = caseFilterFromQuery(req.query, res.locals.userId as number);
+  if ('error' in parsed) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+  const tz = reportTzSchema.parse(req.query.tz);
+  try {
+    const now = new Date();
+    const file = await buildReportWorkbook(await loadReportRows(parsed.filter), {
+      filters: parsed.description,
+      tzOffsetMinutes: tz,
+      now,
+    });
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', `attachment; filename="${reportFileName(now, tz)}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(file);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not make the report' });
+  }
+});
+
+// ---------- Agent: merging duplicate cases ----------
+
+// The same customer's other cases, likely duplicates first.
+app.get('/agent/cases/:id/merge-candidates', requireAuth, requireAgent, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  try {
+    const candidates = await listMergeCandidates(idResult.data);
+    if (!candidates) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    res.json(candidates);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not load the cases' });
+  }
+});
+
+// Moves everything from this case into another case and closes this one.
+app.post('/agent/cases/:id/merge', requireAuth, requireAgent, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  const parsed = mergeCaseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  const source = idResult.data;
+  const target = parsed.data.into;
+  try {
+    const result = await mergeCases(source, target, res.locals.userId as number);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({ mergedInto: target, ...result });
+    void announceCaseChange(source);
+    void announceCaseChange(target);
+    announceNotesChange(target);
+    notifyCaseMerged(source, target);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not merge the cases' });
   }
 });
 
@@ -914,12 +1027,19 @@ app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
   const { status, assignedTo, category } = parsed.data;
 
   try {
+    // A merged duplicate stays closed: its messages are in the main case.
+    const current = await getCaseDetail(id);
+    if (current?.case.merged_into) {
+      res.status(409).json({
+        error: `This case was merged into case #${current.case.merged_into}. Make changes there.`,
+      });
+      return;
+    }
     // Remembered so the customer is only emailed when the status really changes.
     const previousStatus =
       status !== undefined ? (await getCaseOwnerAndStatus(id))?.status : undefined;
     // For the case history.
-    const previousCategory =
-      category !== undefined ? (await getCaseDetail(id))?.case.category : undefined;
+    const previousCategory = category !== undefined ? current?.case.category : undefined;
     if (status !== undefined && !(await setCaseStatus(id, status))) {
       res.status(404).json({ error: 'Case not found' });
       return;

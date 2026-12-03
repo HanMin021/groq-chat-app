@@ -263,6 +263,21 @@ export function caseNumberIn(text: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
+// ---------- Merging duplicate cases ----------
+
+export const mergeCaseSchema = z.object({
+  into: z
+    .number('Enter the number of the case to merge into.')
+    .int('Enter the number of the case to merge into.')
+    .positive('Enter the number of the case to merge into.')
+    .max(2147483647, 'There is no case with that number.'),
+});
+
+// ---------- Spreadsheet report ----------
+
+// The viewer's time zone, in minutes ahead of UTC (Malaysia is 480).
+export const reportTzSchema = z.coerce.number().int().min(-840).max(840).catch(0);
+
 // ---------- Forgot password ----------
 
 export const forgotPasswordSchema = z.object({

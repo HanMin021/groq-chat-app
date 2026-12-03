@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { listAgentCases, type AgentCaseSummary } from './api';
+import { downloadCasesReport, listAgentCases, type AgentCaseSummary } from './api';
+import { saveBlob } from './files';
 import CaseDetail from './CaseDetail';
 import ConsoleLogo from './ConsoleLogo';
 import ThemeToggle from './ThemeToggle';
@@ -17,11 +18,13 @@ import {
   STATUS_LABEL,
   timeAgo,
 } from './caseStyles';
+import SignedInAs, { type Account } from './SignedInAs';
 
 type Props = {
   token: string;
   onTryAssistant: () => void;
   onLogout: () => void;
+  account: Account;
   onOpenKb: () => void;
   onOpenInsights: () => void;
 };
@@ -41,6 +44,7 @@ export default function AgentDashboard({
   token,
   onTryAssistant,
   onLogout,
+  account,
   onOpenKb,
   onOpenInsights,
 }: Props) {
@@ -71,6 +75,29 @@ export default function AgentDashboard({
     setSeverity('');
     setCategory('');
     setAssignee('');
+  }
+  // Downloading the Excel report of the cases in the list.
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  async function exportCases() {
+    if (exporting) return;
+    setExporting(true);
+    setExportError('');
+    try {
+      const { blob, fileName } = await downloadCasesReport(token, {
+        status,
+        severity,
+        category,
+        assignee,
+        q: search,
+        created,
+      });
+      saveBlob(blob, fileName);
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : 'Could not download the report');
+    } finally {
+      setExporting(false);
+    }
   }
   const [showSettings, setShowSettings] = useState(false);
   const closeSettings = useCallback(() => setShowSettings(false), []);
@@ -236,12 +263,7 @@ export default function AgentDashboard({
           <button onClick={onTryAssistant} title="Try the assistant" className={headerButton}>
             ✦<span className="hidden sm:inline"> Try the assistant</span>
           </button>
-          <button
-            onClick={onLogout}
-            className="px-1.5 text-sm whitespace-nowrap text-slate-500 transition hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-          >
-            Log out
-          </button>
+          <SignedInAs account={account} onLogout={onLogout} />
         </div>
       </header>
 
@@ -280,6 +302,18 @@ export default function AgentDashboard({
                   </span>
                 )}
                 <button
+                  onClick={exportCases}
+                  disabled={exporting || cases.length === 0}
+                  title={
+                    filtering
+                      ? 'Download the cases matching your search and filters as an Excel file'
+                      : 'Download all cases as an Excel file'
+                  }
+                  className="rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-50 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
+                >
+                  {exporting ? '⏳ Exporting...' : '⬇ Export'}
+                </button>
+                <button
                   onClick={load}
                   title="The list also updates by itself every 10 seconds"
                   className="rounded-lg px-2 py-1 text-xs font-medium text-slate-500 transition hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white"
@@ -288,6 +322,11 @@ export default function AgentDashboard({
                 </button>
               </div>
             </div>
+            {exportError && (
+              <p role="alert" className="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">
+                {exportError}
+              </p>
+            )}
             <div className="relative">
               <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-xs text-slate-400">
                 🔍
@@ -483,6 +522,11 @@ export default function AgentDashboard({
                       {STATUS_LABEL[c.status] ?? c.status}
                     </span>
                     <span>{categoryLabel(c.category)}</span>
+                    {c.merged_into ? (
+                      <span className="rounded-full bg-violet-100 px-2 py-px font-medium text-violet-700 dark:bg-violet-500/20 dark:text-violet-200">
+                        🔀 Merged into #{c.merged_into}
+                      </span>
+                    ) : null}
                     <span title={new Date(c.created_at).toLocaleString()}>
                       {timeAgo(c.created_at, now)}
                     </span>
@@ -530,6 +574,7 @@ export default function AgentDashboard({
                 caseId={selectedId}
                 onChanged={load}
                 startOnMessages={openOnMessages}
+                onOpenCase={(id) => showCase(id)}
               />
             </>
           )}

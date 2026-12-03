@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   caseMessageSchema,
+  mergeCaseSchema,
+  reportTzSchema,
   caseNumberIn,
   caseSearchSchema,
   caseUpdateSchema,
@@ -252,5 +254,24 @@ describe('sendCaseMessageSchema', () => {
 
   it('allows at most 5 files', () => {
     expect(sendCaseMessageSchema.safeParse({ body: 'x', attachmentIds: [1, 2, 3, 4, 5, 6] }).success).toBe(false);
+  });
+});
+
+describe('mergeCaseSchema', () => {
+  it('needs a case number', () => {
+    expect(mergeCaseSchema.parse({ into: 17 })).toEqual({ into: 17 });
+    for (const into of [0, -1, 1.5, '17', null, 2147483648]) {
+      expect(mergeCaseSchema.safeParse({ into }).success).toBe(false);
+    }
+  });
+});
+
+describe('reportTzSchema', () => {
+  it('reads the time zone and falls back to UTC', () => {
+    expect(reportTzSchema.parse('480')).toBe(480);
+    expect(reportTzSchema.parse('-300')).toBe(-300);
+    expect(reportTzSchema.parse(undefined)).toBe(0);
+    expect(reportTzSchema.parse('abc')).toBe(0);
+    expect(reportTzSchema.parse('9999')).toBe(0);
   });
 });
