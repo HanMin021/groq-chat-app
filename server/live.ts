@@ -123,6 +123,15 @@ export function announceTyping(
   });
 }
 
+// The agents looking at a case changed (someone opened or closed it).
+// Agents only: the screens then ask who is there now.
+export function announceViewers(caseId: number) {
+  send(
+    [...listeners].filter((l) => l.isAgent),
+    { caseId, kind: 'viewers' }
+  );
+}
+
 // How many screens are connected (for tests and logs).
 export function liveConnectionCount() {
   return listeners.size;

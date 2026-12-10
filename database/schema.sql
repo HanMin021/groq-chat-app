@@ -282,6 +282,21 @@ IF COL_LENGTH('dbo.conversations', 'summary_upto_id') IS NULL
   ALTER TABLE dbo.conversations ADD summary_upto_id INT NULL;
 GO
 
+/* ---------- case tags (added later) ----------
+   Short labels agents put on cases ("vip", "outage") to group and filter
+   them. Agents only. Tags are saved in lower case, up to 24 characters. */
+IF OBJECT_ID(N'dbo.case_tags', N'U') IS NULL
+CREATE TABLE dbo.case_tags (
+  case_id    INT NOT NULL REFERENCES dbo.cases(id),
+  tag        NVARCHAR(24) NOT NULL,
+  created_at DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+  CONSTRAINT PK_case_tags PRIMARY KEY (case_id, tag)
+);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_case_tags_tag' AND object_id = OBJECT_ID(N'dbo.case_tags'))
+  CREATE INDEX IX_case_tags_tag ON dbo.case_tags (tag, case_id);
+GO
+
 /* ---------- indexes (speed only, they do not change behaviour) ---------- */
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_knowledge_gaps_open' AND object_id = OBJECT_ID(N'dbo.knowledge_gaps'))
   CREATE INDEX IX_knowledge_gaps_open ON dbo.knowledge_gaps (resolved_at, id);

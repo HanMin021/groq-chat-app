@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { downloadCasesReport, listAgentCases, type AgentCaseSummary } from './api';
+import {
+  downloadCasesReport,
+  listAgentCases,
+  listTags,
+  type AgentCaseSummary,
+  type TagCount,
+} from './api';
+import BulkActions from './BulkActions';
+import SlaBadge from './SlaBadge';
 import { saveBlob } from './files';
 import CaseDetail from './CaseDetail';
 import ConsoleLogo from './ConsoleLogo';
@@ -59,13 +67,20 @@ export default function AgentDashboard({
   const [search, setSearch] = useState('');
   // '' = any time, '1d', '7d' or '30d'
   const [created, setCreated] = useState('');
+  // '' = any tag, otherwise only cases with this tag
+  const [tag, setTag] = useState('');
+  const [tagOptions, setTagOptions] = useState<TagCount[]>([]);
+  // Picking cases for a bulk change.
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<Set<number>>(() => new Set());
+  const [bulkMessage, setBulkMessage] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchText.trim()), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [searchText]);
-  const filtering = Boolean(search || created || status || severity || category || assignee);
+  const filtering = Boolean(search || created || status || severity || category || assignee || tag);
 
   function clearFilters() {
     setSearchText('');
@@ -75,6 +90,21 @@ export default function AgentDashboard({
     setSeverity('');
     setCategory('');
     setAssignee('');
+    setTag('');
+  }
+
+  function togglePicked(id: number) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function stopPicking() {
+    setPicking(false);
+    setPicked(new Set());
   }
   // Downloading the Excel report of the cases in the list.
   const [exporting, setExporting] = useState(false);
@@ -91,6 +121,7 @@ export default function AgentDashboard({
         assignee,
         q: search,
         created,
+        tag,
       });
       saveBlob(blob, fileName);
     } catch (err) {
@@ -145,7 +176,7 @@ export default function AgentDashboard({
     let cancelled = false;
 
     function fetchCases() {
-      listAgentCases(token, { status, severity, category, assignee, q: search, created })
+      listAgentCases(token, { status, severity, category, assignee, q: search, created, tag })
         .then((data) => {
           if (cancelled) return;
           setCases(data);
@@ -197,7 +228,20 @@ export default function AgentDashboard({
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [token, status, severity, category, assignee, search, created, reloadKey, pushToast, showCase]);
+  }, [token, status, severity, category, assignee, search, created, tag, reloadKey, pushToast, showCase]);
+
+  // The tags in use, for the tag filter. Loaded again after changes.
+  useEffect(() => {
+    let cancelled = false;
+    listTags(token)
+      .then((t) => {
+        if (!cancelled) setTagOptions(t);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [token, reloadKey]);
 
   function isNew(c: AgentCaseSummary) {
     return (
@@ -302,6 +346,18 @@ export default function AgentDashboard({
                   </span>
                 )}
                 <button
+                  onClick={() => (picking ? stopPicking() : setPicking(true))}
+                  aria-pressed={picking}
+                  title="Pick several cases to change them all at once"
+                  className={`rounded-lg px-2 py-1 text-xs font-medium transition ${
+                    picking
+                      ? 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-200'
+                      : 'text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white'
+                  }`}
+                >
+                  ☑ Select
+                </button>
+                <button
                   onClick={exportCases}
                   disabled={exporting || cases.length === 0}
                   title={
@@ -322,6 +378,19 @@ export default function AgentDashboard({
                 </button>
               </div>
             </div>
+            {bulkMessage && (
+              <p role="status" className="flex items-start justify-between gap-2 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+                <span className="min-w-0">{bulkMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setBulkMessage('')}
+                  aria-label="Dismiss"
+                  className="shrink-0 rounded px-1 hover:bg-emerald-100 dark:hover:bg-emerald-500/20"
+                >
+                  ✕
+                </button>
+              </p>
+            )}
             {exportError && (
               <p role="alert" className="rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-300">
                 {exportError}
@@ -417,18 +486,51 @@ export default function AgentDashboard({
                 <option value="7d">Last 7 days</option>
                 <option value="30d">Last 30 days</option>
               </select>
-              {filtering ? (
+              <select
+                value={tag}
+                onChange={(e) => setTag(e.target.value)}
+                className={selectClass}
+                aria-label="Filter by tag"
+              >
+                <option value="">All tags</option>
+                {/* Keep the chosen tag listed even if no case has it any more */}
+                {tag && !tagOptions.some((t) => t.tag === tag) && <option value={tag}>#{tag}</option>}
+                {tagOptions.map((t) => (
+                  <option key={t.tag} value={t.tag}>
+                    #{t.tag} ({t.count})
+                  </option>
+                ))}
+              </select>
+              {filtering && (
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className="rounded-lg px-2 py-1.5 text-xs font-medium text-cyan-700 transition hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-500/10"
+                  className="col-span-2 rounded-lg px-2 py-1 text-xs font-medium text-cyan-700 transition hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-500/10"
                 >
                   ✕ Clear filters
                 </button>
-              ) : (
-                <span />
               )}
             </div>
+            {picking && cases.length > 0 && (
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPicked(new Set(cases.map((c) => c.id)))}
+                  className="rounded-lg px-2 py-1 font-medium text-cyan-700 transition hover:bg-cyan-50 dark:text-cyan-300 dark:hover:bg-cyan-500/10"
+                >
+                  Pick all {cases.length} shown
+                </button>
+                {picked.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPicked(new Set())}
+                    className="rounded-lg px-2 py-1 font-medium text-slate-500 transition hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-white/10"
+                  >
+                    Clear picks
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-3">
@@ -465,10 +567,12 @@ export default function AgentDashboard({
             {cases.map((c) => {
               const selected = c.id === selectedId;
               const unread = unreadOf(c);
+              const isPicked = picked.has(c.id);
               return (
                 <button
                   key={c.id}
-                  onClick={() => showCase(c.id, unread)}
+                  onClick={() => (picking ? togglePicked(c.id) : showCase(c.id, unread))}
+                  aria-pressed={picking ? isPicked : undefined}
                   aria-current={selected ? 'true' : undefined}
                   aria-label={
                     unread > 0
@@ -476,7 +580,9 @@ export default function AgentDashboard({
                       : undefined
                   }
                   className={`relative block w-full overflow-hidden rounded-xl border py-3 pr-3 pl-4 text-left transition ${
-                    selected
+                    picking && isPicked
+                      ? 'border-cyan-500 bg-cyan-50 ring-2 ring-cyan-400/60 dark:bg-cyan-500/10'
+                      : selected
                       ? 'border-cyan-400/70 bg-gradient-to-r from-cyan-50 to-violet-50 shadow-[0_0_0_1px_rgba(34,211,238,0.3),0_10px_28px_-14px_rgba(139,92,246,0.7)] dark:from-cyan-500/10 dark:to-violet-500/10'
                       : unread > 0
                         ? 'border-rose-400/70 bg-rose-50/90 shadow-[0_0_0_1px_rgba(244,63,94,0.2),0_10px_26px_-14px_rgba(244,63,94,0.7)] hover:-translate-y-px dark:bg-rose-500/10'
@@ -489,6 +595,18 @@ export default function AgentDashboard({
                   />
                   <div className="flex items-start justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2">
+                      {picking && (
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-bold ${
+                            isPicked
+                              ? 'border-cyan-500 bg-cyan-500 text-white'
+                              : 'border-slate-300 bg-white dark:border-white/20 dark:bg-slate-900'
+                          }`}
+                        >
+                          {isPicked ? '✓' : ''}
+                        </span>
+                      )}
                       {unread > 0 && (
                         <span className="flex shrink-0 items-center gap-1 rounded-full bg-rose-500 px-2 py-0.5 text-[10px] font-bold tracking-wide text-white shadow-[0_0_10px_rgba(244,63,94,0.8)]">
                           <span className="relative flex h-1.5 w-1.5">
@@ -530,7 +648,20 @@ export default function AgentDashboard({
                     <span title={new Date(c.created_at).toLocaleString()}>
                       {timeAgo(c.created_at, now)}
                     </span>
+                    <SlaBadge c={c} now={now} />
                   </div>
+                  {c.tags.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {c.tags.map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-full bg-indigo-500/10 px-1.5 py-px text-[10px] font-medium text-indigo-700 dark:text-indigo-200"
+                        >
+                          #{t}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-400 dark:text-slate-500">
                     <span className="truncate">{c.customer_email}</span>
                     <span
@@ -545,6 +676,18 @@ export default function AgentDashboard({
               );
             })}
           </div>
+          {picking && (
+            <BulkActions
+              token={token}
+              ids={[...picked]}
+              onCancel={stopPicking}
+              onDone={(message) => {
+                setBulkMessage(message);
+                stopPicking();
+                load();
+              }}
+            />
+          )}
         </section>
 
         {/* Right side: case details. On phones it takes the whole screen. */}

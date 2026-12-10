@@ -214,6 +214,14 @@ export type AgentCaseSummary = {
   last_customer_message_id?: number | null;
   // Set when this case was merged into another one (it is then closed).
   merged_into?: number | null;
+  // Reply target (SLA): minutes allowed for the first reply at this severity.
+  sla_minutes: number;
+  // When the first reply is due; null once replied, or when resolved/closed.
+  reply_due_at: string | null;
+  // When an agent first replied to the customer, if they have.
+  first_reply_at: string | null;
+  // Agents' labels on the case, e.g. ['outage', 'vip'].
+  tags: string[];
 };
 
 export type AgentCaseDetail = {
@@ -251,6 +259,8 @@ export type CaseListFilter = {
   q?: string;
   // '1d', '7d' or '30d': created within the last day, week or month.
   created?: string;
+  // Only cases with this tag.
+  tag?: string;
 };
 
 function caseFilterParams(filter: CaseListFilter): URLSearchParams {
@@ -261,6 +271,7 @@ function caseFilterParams(filter: CaseListFilter): URLSearchParams {
   if (filter.assignee) params.set('assignee', filter.assignee);
   if (filter.q) params.set('q', filter.q);
   if (filter.created) params.set('created', filter.created);
+  if (filter.tag) params.set('tag', filter.tag);
   return params;
 }
 
@@ -342,6 +353,62 @@ export function mergeCase(token: string, caseId: number, into: number) {
 
 export function listAgentUsers(token: string) {
   return request<AgentUser[]>('/agent/agents', {}, token);
+}
+
+// ---------- Bulk actions, tags and "who else is viewing" ----------
+
+export type BulkChanges = {
+  status?: CaseStatus;
+  assignedTo?: number | null;
+  addTag?: string;
+};
+
+export type BulkResult = {
+  updated: number[];
+  skipped: { id: number; reason: string }[];
+};
+
+// Changes many cases at once from the dashboard.
+export function bulkUpdateCases(token: string, ids: number[], changes: BulkChanges) {
+  return request<BulkResult>(
+    '/agent/cases/bulk',
+    { method: 'POST', body: JSON.stringify({ ids, ...changes }) },
+    token
+  );
+}
+
+export type TagCount = { tag: string; count: number };
+
+// Every tag in use, most used first.
+export function listTags(token: string) {
+  return request<TagCount[]>('/agent/tags', {}, token);
+}
+
+// Replaces a case's tags; returns them tidied (lower case, sorted).
+export function setCaseTags(token: string, caseId: number, tags: string[]) {
+  return request<{ tags: string[] }>(
+    `/agent/cases/${caseId}/tags`,
+    { method: 'PUT', body: JSON.stringify({ tags }) },
+    token
+  );
+}
+
+// "I have this case open." Returns the other agents who have it open too.
+export function sendViewing(token: string, caseId: number) {
+  return request<{ viewers: string[] }>(
+    `/agent/cases/${caseId}/viewing`,
+    { method: 'POST' },
+    token
+  );
+}
+
+// "I closed this case." keepalive lets it finish even when the tab is closing.
+export function stopViewing(token: string, caseId: number) {
+  void fetch(`${API_URL}/agent/cases/${caseId}/viewing`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+    keepalive: true,
+  }).catch(() => {});
 }
 
 export function listCaseNotes(token: string, caseId: number) {
@@ -505,7 +572,8 @@ export type HistoryItem = {
     | 'message'
     | 'note'
     | 'merged_into'
-    | 'merged_in';
+    | 'merged_in'
+    | 'tags';
   at: string;
   actor: string | null;
   actor_role: 'customer' | 'agent' | null;

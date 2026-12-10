@@ -30,6 +30,10 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - AI summary at the top of each case (problem, impact, what has been tried, next step).
 - AI-suggested reply to the customer, grounded in the knowledge base. The agent edits it and presses Send; nothing is sent automatically.
 - Change a case's status and assign it to an agent.
+- Reply targets (SLA): each waiting case shows a countdown to its first-reply target (urgent 1 hour, high 4 hours, medium 8 hours, low 1 day). It turns amber when time is nearly up and red once overdue. On screen only: nobody is emailed. Targets are set in `server/sla.ts`.
+- Bulk actions: "Select" on the dashboard lets an agent pick several cases (or all shown) and change their status, assign them or add a tag in one go. Each case is changed exactly as on its own screen (history, emails); cases that cannot be changed, such as merged ones, are skipped and listed.
+- "Someone else is viewing": a case shows which other agents have it open right now, so two agents don't answer the same customer.
+- Tags: agents add short labels to cases ("vip", "outage", "follow-up"), see them on the case list and filter by tag (also in the Excel export). Customers never see tags.
 - Internal notes that customers can never see; a note another agent adds shows up at once.
 - History tab on each case: who opened it, status, category and assignment changes, replies, notes, files and the rating, with times.
 - Automatic translation: a customer message in another language (Malay, Chinese...) shows an English machine translation, and the agent can translate their reply into the customer's language before sending. Customers only see the reply in their language.
@@ -52,7 +56,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Customers never receive agent email addresses.
 - Attached files: only allowed types, checked by their content (not just their name), always downloaded rather than opened as a web page, and visible only to agents and the case's customer.
 - Password reset links are stored only as a hash, work once and expire; the "forgot password" answer is the same whether or not the email has an account.
-- 242 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 263 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 
@@ -195,6 +199,8 @@ database/    schema.sql (tables and sample data)
 - Knowledge search is keyword-based (with word endings, common synonyms, one-letter typos and ranking by how rare a word is), not meaning-based.
 - Voice features work in Chrome. Chrome's speech recognition sends audio to Google, so use fictional data only.
 - In long chats, older messages are sent to the AI as a short summary, not word for word, so a small detail from early on may be lost.
+- "Someone else is viewing" is kept in the server's memory, so it works with one API server, not several behind a load balancer.
+- Reply targets count calendar hours (nights and weekends included) and only cover the first reply.
 
 ## Roadmap
 

@@ -2,6 +2,8 @@ import sql from 'mssql';
 import { getPool } from './db.js';
 import { searchTerms } from './kb.js';
 import { caseNumberIn, likeContains } from './validation.js';
+import { slaFor, type SlaInput } from './sla.js';
+import { getCaseTags, hasTagsTable } from './tags.js';
 
 export type Severity = 'low' | 'medium' | 'high' | 'urgent';
 
@@ -286,6 +288,8 @@ export type CaseFilter = {
   search?: string;
   // Only cases created in the last this many days.
   createdWithinDays?: number;
+  // Only cases with this tag (already tidied by normaliseTag).
+  tag?: string;
 };
 
 // Adds the filter's values to a request and returns the matching WHERE
@@ -305,6 +309,13 @@ export function caseFilterSql(request: sql.Request, filter: CaseFilter): string 
     .input('search', sql.NVarChar(400), filter.search ? likeContains(filter.search) : null)
     .input('caseNumber', sql.Int, filter.search ? caseNumberIn(filter.search) : null)
     .input('days', sql.Int, filter.createdWithinDays ?? null);
+  // Only added when used, so the list still works before schema.sql adds case_tags.
+  let tagCondition = '';
+  if (filter.tag) {
+    request.input('tag', sql.NVarChar(24), filter.tag);
+    tagCondition =
+      'AND EXISTS (SELECT 1 FROM case_tags t WHERE t.case_id = c.id AND t.tag = @tag)';
+  }
   return `(@status IS NULL OR c.status = @status)
          AND (@severity IS NULL OR c.severity = @severity)
          AND (@category IS NULL OR c.category = @category)
@@ -319,7 +330,8 @@ export function caseFilterSql(request: sql.Request, filter: CaseFilter): string 
               OR EXISTS (SELECT 1 FROM case_messages m
                          WHERE m.case_id = c.id AND m.body LIKE @search)
               OR EXISTS (SELECT 1 FROM case_notes n
-                         WHERE n.case_id = c.id AND n.note LIKE @search))`;
+                         WHERE n.case_id = c.id AND n.note LIKE @search))
+         ${tagCondition}`;
 }
 
 export async function listAllCases(filter: CaseFilter) {
@@ -331,6 +343,11 @@ export async function listAllCases(filter: CaseFilter) {
         WHERE m.case_id = c.id AND m.sender_role = 'customer'
           AND (c.agent_read_at IS NULL OR m.created_at > c.agent_read_at))`
     : '0';
+  // The case's tags as one text ('outage,vip'), once the table exists.
+  const tags = (await hasTagsTable())
+    ? `STUFF((SELECT ',' + t.tag FROM case_tags t WHERE t.case_id = c.id
+               ORDER BY t.tag FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 1, '')`
+    : 'NULL';
   const request = pool.request();
   const where = caseFilterSql(request, filter);
   const result = await request
@@ -339,7 +356,10 @@ export async function listAllCases(filter: CaseFilter) {
               c.merged_into, u.email AS customer_email, a.email AS assigned_email,
               ${unread} AS unread_messages,
               (SELECT MAX(m.id) FROM case_messages m
-               WHERE m.case_id = c.id AND m.sender_role = 'customer') AS last_customer_message_id
+               WHERE m.case_id = c.id AND m.sender_role = 'customer') AS last_customer_message_id,
+              (SELECT MIN(m.created_at) FROM case_messages m
+               WHERE m.case_id = c.id AND m.sender_role = 'agent') AS first_reply_at,
+              ${tags} AS tags
        FROM cases c
        JOIN users u ON u.id = c.user_id
        LEFT JOIN users a ON a.id = c.assigned_to
@@ -352,7 +372,11 @@ export async function listAllCases(filter: CaseFilter) {
                 END,
                 c.id DESC`
     );
-  return result.recordset;
+  return result.recordset.map((r: SlaInput & { tags: string | null }) => ({
+    ...r,
+    ...slaFor(r),
+    tags: r.tags ? r.tags.split(',') : [],
+  }));
 }
 
 // One case with the chat transcript that led to it.
@@ -365,7 +389,9 @@ export async function getCaseDetail(caseId: number) {
       `SELECT c.id, c.title, c.description, c.severity, c.status,
               c.created_at, c.updated_at, c.conversation_id, c.assigned_to,
               c.rating, c.rating_comment, c.rated_at, c.category, c.merged_into,
-              u.email AS customer_email, a.email AS assigned_email
+              u.email AS customer_email, a.email AS assigned_email,
+              (SELECT MIN(m.created_at) FROM case_messages m
+               WHERE m.case_id = c.id AND m.sender_role = 'agent') AS first_reply_at
        FROM cases c
        JOIN users u ON u.id = c.user_id
        LEFT JOIN users a ON a.id = c.assigned_to
@@ -384,7 +410,10 @@ export async function getCaseDetail(caseId: number) {
       );
     messages = m.recordset;
   }
-  return { case: row, messages };
+  return {
+    case: { ...row, ...slaFor(row), tags: await getCaseTags(caseId) },
+    messages,
+  };
 }
 
 // Returns false if no case with that id exists.

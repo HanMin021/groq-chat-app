@@ -77,7 +77,10 @@ import {
   announceCaseChange,
   announceNotesChange,
   announceTyping,
+  announceViewers,
 } from './live.js';
+import { CasePresence } from './presence.js';
+import { addCaseTag, listTagsInUse, setCaseTags, TagsNotReadyError, tagsEventDetail } from './tags.js';
 import {
   setMessageFeedback,
   rateCase,
@@ -137,6 +140,9 @@ import {
   sendCaseMessageSchema,
   translateReplySchema,
   validationMessage,
+  caseTagsSchema,
+  bulkCaseSchema,
+  normaliseTag,
 } from './validation.js';
 import {
   MAX_FILES_PER_MESSAGE,
@@ -906,6 +912,8 @@ function caseFilterFromQuery(
     typeof query.category === 'string' && query.category !== '' ? query.category : undefined;
   // "me" = cases assigned to the agent asking; "unassigned" = nobody's yet.
   const assigneeParam = typeof query.assignee === 'string' ? query.assignee : '';
+  const tagParam = typeof query.tag === 'string' ? query.tag : '';
+  const tag = tagParam ? normaliseTag(tagParam) : undefined;
 
   const search = caseSearchSchema.safeParse({
     q: typeof query.q === 'string' ? query.q : undefined,
@@ -916,7 +924,8 @@ function caseFilterFromQuery(
     (status && !CASE_STATUSES.includes(status)) ||
     (severity && !SEVERITY_VALUES.includes(severity)) ||
     (category && !isCategory(category)) ||
-    !['', 'me', 'unassigned'].includes(assigneeParam)
+    !['', 'me', 'unassigned'].includes(assigneeParam) ||
+    tag === null
   ) {
     return { error: 'Invalid filter' };
   }
@@ -937,6 +946,7 @@ function caseFilterFromQuery(
     assigneeParam === 'me' && 'Assigned to me',
     assigneeParam === 'unassigned' && 'Unassigned',
     created && `Opened in the last ${CREATED_WITHIN_DAYS[created]} ${CREATED_WITHIN_DAYS[created] === 1 ? 'day' : 'days'}`,
+    tag && `Tag: ${tag}`,
     search.data.q && `Search: "${search.data.q}"`,
   ].filter(Boolean);
 
@@ -948,6 +958,7 @@ function caseFilterFromQuery(
       assignee,
       search: search.data.q,
       createdWithinDays: created ? CREATED_WITHIN_DAYS[created] : undefined,
+      tag: tag ?? undefined,
     },
     description: parts.length > 0 ? parts.join(' · ') : 'None (all cases)',
   };
@@ -1087,84 +1098,275 @@ app.get('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
   }
 });
 
+type CaseChanges = {
+  status?: (typeof CASE_STATUSES)[number];
+  assignedTo?: number | null;
+  category?: Parameters<typeof setCaseCategory>[1];
+};
+
+type CaseChangeResult =
+  | { ok: true; detail: Awaited<ReturnType<typeof getCaseDetail>> }
+  | { ok: false; status: number; error: string };
+
+// Changes one case's status, category and/or agent, and does everything that
+// goes with it: live update, case history and emails. Used by the case screen
+// and by bulk actions on the dashboard.
+async function applyCaseChanges(
+  id: number,
+  changes: CaseChanges,
+  actor: number
+): Promise<CaseChangeResult> {
+  const { status, assignedTo, category } = changes;
+  // A merged duplicate stays closed: its messages are in the main case.
+  const current = await getCaseDetail(id);
+  if (!current) return { ok: false, status: 404, error: 'Case not found' };
+  if (current.case.merged_into) {
+    return {
+      ok: false,
+      status: 409,
+      error: `This case was merged into case #${current.case.merged_into}. Make changes there.`,
+    };
+  }
+  // Remembered so the customer is only emailed when the status really changes.
+  const previousStatus =
+    status !== undefined ? (await getCaseOwnerAndStatus(id))?.status : undefined;
+  // For the case history.
+  const previousCategory = category !== undefined ? current.case.category : undefined;
+  if (status !== undefined && !(await setCaseStatus(id, status))) {
+    return { ok: false, status: 404, error: 'Case not found' };
+  }
+  if (category !== undefined && !(await setCaseCategory(id, category))) {
+    return { ok: false, status: 404, error: 'Case not found' };
+  }
+  const previousAssignee = assignedTo !== undefined ? await getCaseAssignee(id) : undefined;
+  if (assignedTo !== undefined && !(await assignCase(id, assignedTo))) {
+    return { ok: false, status: 400, error: 'Case not found, or that user is not an agent' };
+  }
+  const updated = await getCaseDetail(id);
+  void announceCaseChange(id);
+
+  // Case history: only what really changed.
+  if (status !== undefined && previousStatus !== undefined && status !== previousStatus) {
+    void logCaseEvent(id, actor, 'status', `${previousStatus}>${status}`);
+  }
+  if (category !== undefined && previousCategory !== undefined && category !== previousCategory) {
+    void logCaseEvent(id, actor, 'category', `${previousCategory}>${category}`);
+  }
+  if (assignedTo !== undefined && assignedTo !== previousAssignee) {
+    void logCaseEvent(id, actor, 'assigned', updated?.case.assigned_email ?? null);
+  }
+
+  // Email the new assignee, unless they assigned the case to themselves
+  // or it was already theirs.
+  if (assignedTo != null && assignedTo !== actor && assignedTo !== previousAssignee) {
+    notifyCaseAssigned(id);
+  }
+  if (status !== undefined && previousStatus !== undefined && status !== previousStatus) {
+    notifyCaseStatusChanged(id);
+  }
+  return { ok: true, detail: updated };
+}
+
 app.patch('/agent/cases/:id', requireAuth, requireAgent, async (req, res) => {
   const idResult = idSchema.safeParse(req.params.id);
   if (!idResult.success) {
     res.status(404).json({ error: 'Case not found' });
     return;
   }
-  const id = idResult.data;
-
   const parsed = caseUpdateSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ error: validationMessage(parsed.error) });
     return;
   }
-  const { status, assignedTo, category } = parsed.data;
-
   try {
-    // A merged duplicate stays closed: its messages are in the main case.
-    const current = await getCaseDetail(id);
-    if (current?.case.merged_into) {
-      res.status(409).json({
-        error: `This case was merged into case #${current.case.merged_into}. Make changes there.`,
-      });
+    const result = await applyCaseChanges(idResult.data, parsed.data, res.locals.userId as number);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
       return;
     }
-    // Remembered so the customer is only emailed when the status really changes.
-    const previousStatus =
-      status !== undefined ? (await getCaseOwnerAndStatus(id))?.status : undefined;
-    // For the case history.
-    const previousCategory = category !== undefined ? current?.case.category : undefined;
-    if (status !== undefined && !(await setCaseStatus(id, status))) {
-      res.status(404).json({ error: 'Case not found' });
-      return;
-    }
-    if (category !== undefined && !(await setCaseCategory(id, category))) {
-      res.status(404).json({ error: 'Case not found' });
-      return;
-    }
-    const previousAssignee =
-      assignedTo !== undefined ? await getCaseAssignee(id) : undefined;
-    if (assignedTo !== undefined && !(await assignCase(id, assignedTo))) {
-      res
-        .status(400)
-        .json({ error: 'Case not found, or that user is not an agent' });
-      return;
-    }
-    const updated = await getCaseDetail(id);
-    res.json(updated);
-    void announceCaseChange(id);
-
-    // Case history: only what really changed.
-    const actor = res.locals.userId as number;
-    if (status !== undefined && previousStatus !== undefined && status !== previousStatus) {
-      void logCaseEvent(id, actor, 'status', `${previousStatus}>${status}`);
-    }
-    if (category !== undefined && previousCategory !== undefined && category !== previousCategory) {
-      void logCaseEvent(id, actor, 'category', `${previousCategory}>${category}`);
-    }
-    if (assignedTo !== undefined && assignedTo !== previousAssignee) {
-      void logCaseEvent(id, actor, 'assigned', updated?.case.assigned_email ?? null);
-    }
-
-    // Email the new assignee, unless they assigned the case to themselves
-    // or it was already theirs.
-    if (
-      assignedTo != null &&
-      assignedTo !== res.locals.userId &&
-      assignedTo !== previousAssignee
-    ) {
-      notifyCaseAssigned(id);
-    }
-    if (status !== undefined && previousStatus !== undefined && status !== previousStatus) {
-      notifyCaseStatusChanged(id);
-    }
+    res.json(result.detail);
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Failed to update case' });
   }
 });
+
+// ---------- Agent: bulk actions on many cases at once ----------
+
+const bulkLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many changes at once. Please wait a moment.' },
+});
+
+// Changes the status, agent and/or adds a tag on each picked case. Each case
+// is changed on its own, exactly as on the case screen (history, emails), so
+// one case that cannot be changed (e.g. merged) does not stop the others.
+app.post('/agent/cases/bulk', requireAuth, requireAgent, bulkLimiter, async (req, res) => {
+  const parsed = bulkCaseSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  const { ids, status, assignedTo, addTag } = parsed.data;
+  const actor = res.locals.userId as number;
+  try {
+    // Check the agent once, instead of failing on every case.
+    if (assignedTo != null && !(await listAgents()).some((a: { id: number }) => a.id === assignedTo)) {
+      res.status(400).json({ error: 'That user is not an agent.' });
+      return;
+    }
+    const updated: number[] = [];
+    const skipped: { id: number; reason: string }[] = [];
+    for (const id of ids) {
+      try {
+        if (status !== undefined || assignedTo !== undefined) {
+          const result = await applyCaseChanges(id, { status, assignedTo }, actor);
+          if (!result.ok) {
+            skipped.push({ id, reason: result.error });
+            continue;
+          }
+        }
+        if (addTag !== undefined) {
+          const tagged = await addCaseTag(id, addTag);
+          if (tagged === null) {
+            skipped.push({ id, reason: 'Case not found' });
+            continue;
+          }
+          if ('full' in tagged) {
+            skipped.push({ id, reason: 'This case already has the most tags allowed.' });
+            continue;
+          }
+          if (tagged.after.length !== tagged.before.length) {
+            void logCaseEvent(id, actor, 'tags', tagsEventDetail(tagged.after));
+            void announceCaseChange(id);
+          }
+        }
+        updated.push(id);
+      } catch (err) {
+        if (err instanceof TagsNotReadyError) throw err;
+        console.error(err);
+        skipped.push({ id, reason: 'Could not change this case.' });
+      }
+    }
+    res.json({ updated, skipped });
+  } catch (err) {
+    if (err instanceof TagsNotReadyError) {
+      res.status(503).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Could not change the cases' });
+  }
+});
+
+// ---------- Agent: case tags ----------
+
+// Every tag in use, for the filter and for suggestions.
+app.get('/agent/tags', requireAuth, requireAgent, async (_req, res) => {
+  try {
+    res.json(await listTagsInUse());
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Could not load the tags' });
+  }
+});
+
+// Replaces a case's tags with the given list.
+app.put('/agent/cases/:id/tags', requireAuth, requireAgent, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  const parsed = caseTagsSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: validationMessage(parsed.error) });
+    return;
+  }
+  const id = idResult.data;
+  try {
+    const result = await setCaseTags(id, parsed.data.tags);
+    if (!result) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    res.json({ tags: result.after });
+    if (result.before.join(',') !== result.after.join(',')) {
+      void logCaseEvent(id, res.locals.userId as number, 'tags', tagsEventDetail(result.after));
+      void announceCaseChange(id);
+    }
+  } catch (err) {
+    if (err instanceof TagsNotReadyError) {
+      res.status(503).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Could not save the tags' });
+  }
+});
+
+// ---------- Agent: who else has this case open ----------
+
+const presence = new CasePresence();
+
+const viewingLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  keyGenerator: (_req, res) => String(res.locals.userId),
+  message: { error: 'Too many requests.' },
+});
+
+// The case screen sends this every 15 seconds while it is open, and gets back
+// the other agents who have it open.
+app.post('/agent/cases/:id/viewing', requireAuth, requireAgent, viewingLimiter, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  const caseId = idResult.data;
+  const userId = res.locals.userId as number;
+  try {
+    const me = await getUserProfile(userId);
+    if (!me) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+    const now = Date.now();
+    if (presence.see(caseId, userId, me.email, now)) announceViewers(caseId);
+    res.json({
+      viewers: presence
+        .viewers(caseId, now)
+        .filter((v) => v.userId !== userId)
+        .map((v) => v.email),
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed' });
+  }
+});
+
+// The agent closed the case screen.
+app.delete('/agent/cases/:id/viewing', requireAuth, requireAgent, viewingLimiter, (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Case not found' });
+    return;
+  }
+  if (presence.leave(idResult.data, res.locals.userId as number)) announceViewers(idResult.data);
+  res.status(204).end();
+});
+
+// Agents whose screen stopped checking in (closed tab, lost connection).
+setInterval(() => {
+  for (const caseId of presence.expire(Date.now())) announceViewers(caseId);
+}, 10 * 1000).unref();
 
 app.get(
   '/agent/cases/:id/notes',

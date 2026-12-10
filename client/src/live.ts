@@ -9,10 +9,12 @@ const RECONNECT_MS = 5000;
 // What the server sends. 'case' (no kind): something on the case changed.
 // 'notes': an internal note was added (agents only).
 // 'typing': someone is writing a reply; role says who.
+// 'viewers': another agent opened or closed the case (agents only).
 export type LiveEvent =
   | { caseId: number; kind: 'case' }
   | { caseId: number; kind: 'notes' }
-  | { caseId: number; kind: 'typing'; role: 'agent' | 'customer' };
+  | { caseId: number; kind: 'typing'; role: 'agent' | 'customer' }
+  | { caseId: number; kind: 'viewers' };
 
 type Listener = (event: LiveEvent) => void;
 
@@ -103,6 +105,7 @@ function handleEvent(block: string) {
     let event: LiveEvent;
     if (raw.kind === undefined) event = { caseId: raw.caseId, kind: 'case' };
     else if (raw.kind === 'notes') event = { caseId: raw.caseId, kind: 'notes' };
+    else if (raw.kind === 'viewers') event = { caseId: raw.caseId, kind: 'viewers' };
     else if (raw.kind === 'typing' && (raw.role === 'agent' || raw.role === 'customer'))
       event = { caseId: raw.caseId, kind: 'typing', role: raw.role };
     else return;

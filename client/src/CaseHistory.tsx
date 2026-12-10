@@ -47,6 +47,16 @@ function describe(item: HistoryItem): { icon: string; title: string; text?: stri
       };
     case 'note':
       return { icon: '🔒', title: `${who} added an internal note`, text: item.detail ?? undefined };
+    case 'tags':
+      return item.detail
+        ? {
+            icon: '🔖',
+            title: `${who} changed the tags to ${item.detail
+              .split(',')
+              .map((t) => `#${t}`)
+              .join(', ')}`,
+          }
+        : { icon: '🔖', title: `${who} removed all tags` };
     case 'merged_into':
       return { icon: '🔀', title: `${who} merged this case into case #${item.detail}` };
     case 'merged_in': {

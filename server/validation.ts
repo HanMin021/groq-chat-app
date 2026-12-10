@@ -318,3 +318,80 @@ export const translateReplySchema = z.object({
   text: z.string().trim().min(1, 'Write your reply first.').max(2000, 'A message can be up to 2000 characters.'),
   language: z.string().trim().min(1).max(40),
 });
+
+// ---------- Case tags ----------
+
+export const MAX_TAGS_PER_CASE = 10;
+export const MAX_TAG_LENGTH = 24;
+
+// Tidies a tag: lower case, spaces become "-", only letters, numbers and "-"
+// are kept. Returns null if nothing is left.
+export function normaliseTag(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const tag = raw
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s_]+/g, '-')
+    .replace(/[^\p{L}\p{N}-]/gu, '')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, MAX_TAG_LENGTH)
+    .replace(/-$/, '');
+  return tag === '' ? null : tag;
+}
+
+// Tidies a list of tags: empty ones dropped, duplicates removed, order kept.
+export function cleanTags(raw: unknown[]): string[] {
+  const seen = new Set<string>();
+  for (const r of raw) {
+    const tag = normaliseTag(r);
+    if (tag) seen.add(tag);
+  }
+  return [...seen];
+}
+
+const tagText = z.string('Invalid tag.').max(100, 'A tag can be up to 24 characters.');
+
+// PUT /agent/cases/:id/tags: the case's full new list of tags.
+export const caseTagsSchema = z.object({
+  tags: z
+    .array(tagText, 'Invalid tags.')
+    .max(50, `A case can have up to ${MAX_TAGS_PER_CASE} tags.`)
+    .transform(cleanTags)
+    .refine((t) => t.length <= MAX_TAGS_PER_CASE, `A case can have up to ${MAX_TAGS_PER_CASE} tags.`),
+});
+
+// ---------- Bulk actions on the agent dashboard ----------
+
+export const MAX_BULK_CASES = 100;
+
+export const bulkCaseSchema = z
+  .object({
+    ids: z
+      .array(z.number('Invalid case.').int('Invalid case.').positive('Invalid case.'), 'Pick some cases.')
+      .min(1, 'Pick at least one case.')
+      .max(MAX_BULK_CASES, `You can change up to ${MAX_BULK_CASES} cases at once.`)
+      .transform((ids) => [...new Set(ids)]),
+    status: z.enum(STATUSES, 'Invalid status.').optional(),
+    assignedTo: z
+      .number('Invalid assignee.')
+      .int('Invalid assignee.')
+      .positive('Invalid assignee.')
+      .nullable()
+      .optional(),
+    addTag: tagText
+      .optional()
+      .transform((t, ctx) => {
+        if (t === undefined) return undefined;
+        const tag = normaliseTag(t);
+        if (!tag) {
+          ctx.addIssue({ code: 'custom', message: 'Please type a tag.' });
+          return z.NEVER;
+        }
+        return tag;
+      }),
+  })
+  .refine(
+    (v) => v.status !== undefined || v.assignedTo !== undefined || v.addTag !== undefined,
+    'Choose what to change.'
+  );

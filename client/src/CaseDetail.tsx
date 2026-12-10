@@ -23,6 +23,10 @@ import CaseSummary from './CaseSummary';
 import Stars from './Stars';
 import { CATEGORIES, CATEGORY_LABELS, categoryLabel, type CaseCategory } from './categories';
 import { SEVERITY_CHIP, STATUS_DOT, STATUS_LABEL, timeAgo } from './caseStyles';
+import SlaBadge from './SlaBadge';
+import { firstReplySummary } from './sla';
+import CaseTags from './CaseTags';
+import { useCaseViewers } from './useCaseViewers';
 
 type Props = {
   token: string;
@@ -102,6 +106,8 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
   const [draftingArticle, setDraftingArticle] = useState(false);
   // The same customer's case this one looks like a duplicate of, if any.
   const [likelyDuplicate, setLikelyDuplicate] = useState<MergeCandidate | null>(null);
+  // Other agents who have this case open right now.
+  const otherViewers = useCaseViewers(token, caseId);
 
   function setTab(next: Tab) {
     tabRef.current = next;
@@ -258,6 +264,7 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
   const c = detail.case;
   const merged = c.merged_into ?? null;
   const locked = saving || merged !== null;
+  const replied = firstReplySummary(c);
 
   const tabs: { id: Tab; icon: string; label: string; count: number | null }[] = [
     { id: 'overview', icon: '📋', label: 'Overview', count: null },
@@ -301,6 +308,7 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
             <span className="rounded-full border border-slate-200 bg-white/70 px-2.5 py-0.5 text-slate-600 dark:border-white/10 dark:bg-white/5 dark:text-slate-300">
               {categoryLabel(c.category)}
             </span>
+            <SlaBadge c={c} now={now} />
             {merged === null && (
               <button
                 type="button"
@@ -322,6 +330,20 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
           <h2 className="mt-2 text-xl font-semibold tracking-tight break-words text-slate-900 sm:text-2xl dark:text-white">
             {c.title}
           </h2>
+
+          {otherViewers.length > 0 && (
+            <div
+              role="status"
+              className="mt-3 flex items-center gap-2 rounded-xl border border-sky-300/70 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-500/30 dark:bg-sky-950/30 dark:text-sky-100"
+            >
+              <span aria-hidden="true">👀</span>
+              <span className="min-w-0">
+                <strong className="font-semibold">{otherViewers.join(', ')}</strong>{' '}
+                {otherViewers.length === 1 ? 'is' : 'are'} also viewing this case. Check before
+                you reply so you don't both answer.
+              </span>
+            </div>
+          )}
 
           {merged !== null && (
             <div
@@ -376,7 +398,27 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
               value={timeAgo(c.updated_at, now)}
               title={new Date(c.updated_at).toLocaleString()}
             />
+            {replied ? (
+              <Fact
+                label="First reply"
+                value={`${replied.onTime ? '✓' : '⚠'} ${replied.text}`}
+              />
+            ) : null}
           </dl>
+
+          <div className="mt-4">
+            <span className={labelClass}>Tags</span>
+            <CaseTags
+              token={token}
+              caseId={c.id}
+              tags={c.tags ?? []}
+              disabled={saving}
+              onSaved={(tags) => {
+                setDetail((d) => (d ? { ...d, case: { ...d.case, tags } } : d));
+                onChanged();
+              }}
+            />
+          </div>
         </div>
 
         {/* Controls */}
