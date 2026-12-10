@@ -8,6 +8,7 @@ import {
   SYSTEM_PROMPT,
   VOICE_MODE_PROMPT,
   TRIMMED_HISTORY_NOTE,
+  CHAT_SUMMARY_NOTE,
 } from './knowledge.js';
 import { getPool } from './db.js';
 import { authRouter } from './auth.js';
@@ -19,6 +20,11 @@ import {
   getRecentMessages,
   trimHistory,
   HISTORY_MAX_MESSAGES,
+  getChatMemory,
+  saveChatMemory,
+  getMessagesAfter,
+  planHistory,
+  chatSummaryMessages,
   addMessage,
   listConversations,
   deleteConversation,
@@ -58,6 +64,9 @@ import {
   listAllArticles,
   addArticle,
   updateArticle,
+  getActiveArticle,
+  extractSources,
+  type SourceRef,
 } from './kb.js';
 import { getUserProfile } from './users.js';
 import { retryDueEmails } from './notify.js';
@@ -96,6 +105,8 @@ import {
   findArticlesForCase,
   summaryMessages,
   replyMessages,
+  articleDraftMessages,
+  parseArticleDraft,
 } from './agentAssist.js';
 import {
   getCaseOwnerAndStatus,
@@ -268,6 +279,51 @@ app.get('/db-health', requireAuth, requireAgent, async (_req, res) => {
   }
 });
 
+// What of an existing chat the AI sees: a summary of the older messages (made
+// and saved when the chat gets long) plus the recent messages in full. If the
+// summary cannot be made, it falls back to the recent messages only, and
+// `trimmed` says that older ones were left out.
+async function loadChatHistory(
+  convId: number
+): Promise<{ history: ChatMessage[]; summary: string | null; trimmed: boolean }> {
+  const plain = (list: { role: 'user' | 'assistant'; content: string }[]) =>
+    list.map(({ role, content }) => ({ role, content }));
+
+  try {
+    const memory = await getChatMemory(convId);
+    const unsummarised = await getMessagesAfter(convId, memory.uptoId);
+    const plan = planHistory(unsummarised);
+    let summary = memory.summary;
+
+    if (plan.summarise.length > 0) {
+      try {
+        const completion = await groq.chat.completions.create({
+          model: MODEL,
+          messages: chatSummaryMessages(summary, plan.summarise),
+        });
+        const updated = completion.choices[0]?.message?.content?.trim();
+        if (!updated) throw new Error('Empty chat summary');
+        summary = updated.slice(0, 4000);
+        await saveChatMemory(convId, summary, plan.summarise[plan.summarise.length - 1]!.id);
+      } catch (err) {
+        console.error('Could not summarise the chat, sending recent messages only:', err);
+        const trimmed = trimHistory(plain(unsummarised.slice(-HISTORY_MAX_MESSAGES)));
+        return { history: trimmed.messages, summary, trimmed: true };
+      }
+    }
+
+    const trimmed = trimHistory(plain(plan.recent));
+    return { history: trimmed.messages, summary, trimmed: trimmed.trimmed };
+  } catch (err) {
+    // For example the summary columns are missing (schema.sql not run yet).
+    console.error('Chat memory unavailable, sending recent messages only:', err);
+    const recent = await getRecentMessages(convId, HISTORY_MAX_MESSAGES + 1);
+    const olderExist = recent.length > HISTORY_MAX_MESSAGES;
+    const trimmed = trimHistory(olderExist ? recent.slice(1) : recent);
+    return { history: trimmed.messages, summary: null, trimmed: olderExist || trimmed.trimmed };
+  }
+}
+
 app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
     const parsed = chatSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -287,6 +343,7 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
     let convId: number;
     let history: ChatMessage[] = [];
     let historyTrimmed = false;
+    let chatSummary: string | null = null;
 
     if (conversationId === undefined) {
       convId = await createConversation(userId, message.trim().slice(0, 50));
@@ -299,18 +356,18 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
         res.status(404).json({ error: 'Conversation not found' });
         return;
       }
-      // Only the recent part of a long chat goes to the AI. One extra message
-      // is loaded to find out whether anything older exists.
-      const recent = await getRecentMessages(convId, HISTORY_MAX_MESSAGES + 1);
-      const olderExist = recent.length > HISTORY_MAX_MESSAGES;
-      const trimmed = trimHistory(olderExist ? recent.slice(1) : recent);
-      history = trimmed.messages;
-      historyTrimmed = olderExist || trimmed.trimmed;
+      const memory = await loadChatHistory(convId);
+      history = memory.history;
+      chatSummary = memory.summary;
+      historyTrimmed = memory.trimmed;
     }
 
     await addMessage(convId, 'user', message);
 
     let systemPrompt = SYSTEM_PROMPT;
+    if (chatSummary) {
+      systemPrompt += `\n\n## Earlier in this chat\n${CHAT_SUMMARY_NOTE}\n<summary>\n${chatSummary}\n</summary>`;
+    }
     if (historyTrimmed) systemPrompt += `\n\n## Long chat\n${TRIMMED_HISTORY_NOTE}`;
     if (voice === true) systemPrompt += `\n\n## Voice mode\n${VOICE_MODE_PROMPT}`;
 
@@ -374,6 +431,8 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
     // per message. Agents trying the assistant are not counted.
     let gapRecorded = false;
     let lastSearch = '';
+    // Every article the searches returned, for the "Sources" under the answer.
+    const foundArticles: SourceRef[] = [];
     async function noteKnowledgeGap() {
       if (gapRecorded) return;
       gapRecorded = true;
@@ -407,6 +466,11 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
           }
           lastSearch = query;
           const articles = await searchKnowledge(query);
+          for (const a of articles) {
+            if (!foundArticles.some((f) => f.id === a.id)) {
+              foundArticles.push({ id: a.id, title: a.title });
+            }
+          }
           // Nothing matched: the next AI step must show the case form, and
           // the question is a knowledge gap.
           if (articles.length === 0 && !caseForm) forceForm = true;
@@ -460,12 +524,24 @@ app.post('/chat', requireAuth, chatLimiter, async (req, res) => {
       forceForm = false;
     }
 
-    const reply =
+    const answer =
       step.content ||
       'Sorry, I could not answer that. Please try again, or use the Open a case button.';
 
-    const messageId = await addMessage(convId, 'assistant', reply);
-    send({ type: 'done', reply, messageId, caseForm });
+    // The "Source:" line becomes links under the answer. Voice answers have
+    // no such line, so they list the articles found (unless a case form was
+    // shown instead of an answer).
+    const extracted = extractSources(answer, foundArticles);
+    const reply = extracted.text;
+    const sources =
+      extracted.sources.length > 0
+        ? extracted.sources
+        : voice === true && !caseForm
+          ? foundArticles.slice(0, 3)
+          : [];
+
+    const messageId = await addMessage(convId, 'assistant', reply, sources);
+    send({ type: 'done', reply, messageId, sources, caseForm });
     res.end();
   } catch (err) {
     console.error(err);
@@ -1765,6 +1841,69 @@ app.post(
     }
   }
 );
+
+// A draft knowledge base article written from a (usually resolved) case. The
+// agent edits it and saves it with POST /agent/kb; nothing is saved here.
+app.post(
+  '/agent/cases/:id/draft-article',
+  requireAuth,
+  requireAgent,
+  agentAiLimiter,
+  async (req, res) => {
+    const idResult = idSchema.safeParse(req.params.id);
+    if (!idResult.success) {
+      res.status(404).json({ error: 'Case not found' });
+      return;
+    }
+    try {
+      const caseForAi = await loadCaseForAi(idResult.data);
+      if (!caseForAi) {
+        res.status(404).json({ error: 'Case not found' });
+        return;
+      }
+      const completion = await groq.chat.completions.create({
+        model: MODEL,
+        response_format: { type: 'json_object' },
+        messages: articleDraftMessages(caseForAi),
+      });
+      const draft = parseArticleDraft(completion.choices[0]?.message?.content);
+      if (!draft) {
+        res.status(502).json({ error: 'The AI did not return an article. Please try again.' });
+        return;
+      }
+      // Articles that may already cover the same problem.
+      const similar = await searchKnowledge(`${draft.title} ${draft.keywords}`, 3);
+      res.json({
+        ...draft,
+        similar: similar.map((a) => ({ id: a.id, title: a.title })),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ error: 'Failed to draft an article' });
+    }
+  }
+);
+
+// One knowledge base article, opened from the "Sources" under an answer.
+// Customers may read it: the assistant answers from these articles anyway.
+app.get('/kb/articles/:id', requireAuth, async (req, res) => {
+  const idResult = idSchema.safeParse(req.params.id);
+  if (!idResult.success) {
+    res.status(404).json({ error: 'Article not found' });
+    return;
+  }
+  try {
+    const article = await getActiveArticle(idResult.data);
+    if (!article) {
+      res.status(404).json({ error: 'This article is no longer available.' });
+      return;
+    }
+    res.json(article);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Failed to load the article' });
+  }
+});
 
 const PORT = Number(process.env.PORT) || 3000;
 

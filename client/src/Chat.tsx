@@ -14,6 +14,7 @@ import {
   renameConversation,
   sendMessage,
   setMessageFeedback,
+  type ArticleSource,
   type CaseDraft,
   type Conversation,
   type Message,
@@ -21,6 +22,7 @@ import {
 import Sidebar from './Sidebar';
 import { onCaseChange } from './live';
 import CaseForm from './CaseForm';
+import ArticleView from './ArticleView';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useSpeechRecognition } from './useSpeechRecognition';
@@ -95,6 +97,8 @@ export default function Chat({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Agent replies on the customer's cases they have not read yet.
   const [unreadReplies, setUnreadReplies] = useState(0);
+  // The source article being read in a pop-up.
+  const [openArticle, setOpenArticle] = useState<ArticleSource | null>(null);
 
   // Stop speaking if the chat screen closes.
   useEffect(() => stopSpeaking, []);
@@ -317,7 +321,13 @@ export default function Chat({
               if (!last || last.role !== 'assistant') return prev;
               return [
                 ...prev.slice(0, -1),
-                { ...last, content: event.reply, id: event.messageId, feedback: null },
+                {
+                  ...last,
+                  content: event.reply,
+                  id: event.messageId,
+                  feedback: null,
+                  sources: event.sources ?? [],
+                },
               ];
             });
             if (speakReplies) speak(event.reply, voiceLang);
@@ -570,6 +580,25 @@ export default function Chat({
                   )}
                 </div>
 
+                {/* The articles the answer is based on; each opens in a pop-up. */}
+                {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pl-1 text-xs">
+                    <span className="text-slate-400 dark:text-slate-500">Sources:</span>
+                    {m.sources.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => setOpenArticle(s)}
+                        title="Read this article"
+                        className="flex max-w-full items-center gap-1 rounded-full border border-cyan-300/70 bg-cyan-50/80 px-2.5 py-0.5 text-left text-cyan-800 transition hover:border-cyan-400 hover:bg-cyan-100 dark:border-cyan-500/30 dark:bg-cyan-950/40 dark:text-cyan-200 dark:hover:bg-cyan-900/50"
+                      >
+                        <span aria-hidden="true">📄</span>
+                        <span className="truncate">{s.title}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* Thumbs up / down on saved answers (customers only). */}
                 {m.role === 'assistant' && m.id !== undefined && !isAgent && (
                   <div className="flex items-center gap-1 pl-1">
@@ -752,6 +781,14 @@ export default function Chat({
       </div>
 
       {active && <ToastStack toasts={toasts} onDismiss={dismissToast} />}
+      {openArticle && (
+        <ArticleView
+          token={token}
+          articleId={openArticle.id}
+          title={openArticle.title}
+          onClose={() => setOpenArticle(null)}
+        />
+      )}
     </div>
   );
 }

@@ -9,7 +9,10 @@ export type Message = {
   // Saved answers have an id; the customer's thumbs up (1) or down (-1).
   id?: number;
   feedback?: 1 | -1 | null;
+  // The knowledge base articles an answer was based on.
+  sources?: ArticleSource[];
 };
+export type ArticleSource = { id: number; title: string };
 export type CaseDraft = {
   title: string;
   description: string;
@@ -98,7 +101,13 @@ export type ChatStreamEvent =
   | { type: 'start'; conversationId: number }
   | { type: 'delta'; text: string }
   | { type: 'reset' }
-  | { type: 'done'; reply: string; messageId: number; caseForm?: CaseDraft }
+  | {
+      type: 'done';
+      reply: string;
+      messageId: number;
+      sources?: ArticleSource[];
+      caseForm?: CaseDraft;
+    }
   | { type: 'error'; error: string };
 
 // Sends a chat message and calls onEvent for each piece of the reply as it
@@ -562,6 +571,35 @@ export function suggestCaseReply(token: string, caseId: number) {
   return request<{ reply: string; sources: string[] }>(
     `/agent/cases/${caseId}/suggest-reply`,
     { method: 'POST' },
+    token
+  );
+}
+
+// A draft knowledge base article written by the AI from a case. Nothing is
+// saved until the agent saves it with addKbArticle.
+export type ArticleDraft = {
+  title: string;
+  content: string;
+  keywords: string;
+  // Existing articles that may already cover the same problem.
+  similar: ArticleSource[];
+};
+
+export function draftCaseArticle(token: string, caseId: number) {
+  return request<ArticleDraft>(
+    `/agent/cases/${caseId}/draft-article`,
+    { method: 'POST' },
+    token
+  );
+}
+
+// ---------- Knowledge base articles ----------
+
+// One active article, opened from the Sources under an answer (anyone logged in).
+export function getKbArticle(token: string, id: number) {
+  return request<{ id: number; title: string; content: string; updated_at: string }>(
+    `/kb/articles/${id}`,
+    {},
     token
   );
 }

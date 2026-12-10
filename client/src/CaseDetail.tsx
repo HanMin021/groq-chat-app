@@ -17,6 +17,7 @@ import {
 import CaseConversation from './CaseConversation';
 import CaseHistory from './CaseHistory';
 import MergeCase from './MergeCase';
+import CaseToArticle from './CaseToArticle';
 import { onLiveEvent } from './live';
 import CaseSummary from './CaseSummary';
 import Stars from './Stars';
@@ -97,6 +98,8 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
   const [seenNotes, setSeenNotes] = useState<number | null>(null);
   // The merge window: closed (null), open, or open on a picked case.
   const [merging, setMerging] = useState<{ target?: number } | null>(null);
+  // The "Draft knowledge base article" window is open.
+  const [draftingArticle, setDraftingArticle] = useState(false);
   // The same customer's case this one looks like a duplicate of, if any.
   const [likelyDuplicate, setLikelyDuplicate] = useState<MergeCandidate | null>(null);
 
@@ -514,6 +517,27 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
         >
           <CaseSummary key={c.id} token={token} caseId={c.id} />
 
+          {/* A solved problem can become an article, so the assistant can
+              answer it next time. */}
+          {(c.status === 'resolved' || c.status === 'closed') && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-200/80 bg-white px-4 py-3 dark:border-violet-500/20 dark:bg-slate-950/40">
+              <p className="min-w-0 flex-1 text-sm text-slate-600 dark:text-slate-300">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Solved a new kind of problem?
+                </span>{' '}
+                Turn this case into a knowledge base article so the assistant can answer it next
+                time.
+              </p>
+              <button
+                type="button"
+                onClick={() => setDraftingArticle(true)}
+                className="shrink-0 rounded-xl bg-gradient-to-r from-violet-500 to-fuchsia-600 px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition hover:brightness-110"
+              >
+                📚 Draft article
+              </button>
+            </div>
+          )}
+
           <div className={`grid gap-4 ${c.rating !== null ? 'md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : ''}`}>
             <Block title="Customer's description">
               <p className="max-h-64 overflow-y-auto text-sm leading-relaxed whitespace-pre-wrap break-words text-slate-700 dark:text-slate-300">
@@ -728,6 +752,10 @@ export default function CaseDetail({ token, caseId, onChanged, startOnMessages, 
           </form>
         </div>
       </section>
+
+      {draftingArticle && (
+        <CaseToArticle token={token} caseId={c.id} onClose={() => setDraftingArticle(false)} />
+      )}
 
       {merging && (
         <MergeCase

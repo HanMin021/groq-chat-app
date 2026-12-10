@@ -266,6 +266,22 @@ IF COL_LENGTH('dbo.cases', 'merged_into') IS NULL
     CONSTRAINT FK_cases_merged_into REFERENCES dbo.cases(id);
 GO
 
+/* ---------- answer sources (added later) ----------
+   sources: the knowledge base articles an AI answer was based on, as JSON
+   ([{"id": 4, "title": "..."}]). NULL = none. */
+IF COL_LENGTH('dbo.messages', 'sources') IS NULL
+  ALTER TABLE dbo.messages ADD sources NVARCHAR(MAX) NULL;
+GO
+
+/* ---------- memory for long chats (added later) ----------
+   summary: an AI-written summary of the older messages of a long chat.
+   summary_upto_id: the last message included in the summary. */
+IF COL_LENGTH('dbo.conversations', 'summary') IS NULL
+  ALTER TABLE dbo.conversations ADD summary NVARCHAR(MAX) NULL;
+IF COL_LENGTH('dbo.conversations', 'summary_upto_id') IS NULL
+  ALTER TABLE dbo.conversations ADD summary_upto_id INT NULL;
+GO
+
 /* ---------- indexes (speed only, they do not change behaviour) ---------- */
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'IX_knowledge_gaps_open' AND object_id = OBJECT_ID(N'dbo.knowledge_gaps'))
   CREATE INDEX IX_knowledge_gaps_open ON dbo.knowledge_gaps (resolved_at, id);

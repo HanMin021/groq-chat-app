@@ -167,6 +167,60 @@ Write the reply:
 
 Output only the reply text: no subject line, no signature placeholder, no explanation.`;
 
+export const ARTICLE_PROMPT = `You turn a solved support case into a knowledge base article for Avaya contact centre customers. The support assistant will answer future customers from this article, and an agent will review it before saving.
+
+${UNTRUSTED_NOTE}
+
+Write the article:
+- In English, even if the case is in another language.
+- About the general problem, not this one customer: never include names, email addresses, phone numbers, company names, case numbers, dates or anything else that identifies the customer.
+- Using only what the case shows worked or was found. Never invent steps, settings, menu names, version numbers, causes or timings. If the case does not show a clear fix, describe the checks that were done and what to collect for a support agent.
+- Never include internal-only details such as agent names or opinions from the internal notes; use the notes only for facts about the fix.
+- In plain, short sentences, at most 250 words.
+
+Reply with JSON only, in this shape:
+{"title": "<the problem as a customer would describe it, at most 80 characters>",
+ "content": "<the article text: what the problem looks like, the steps that fix it, numbered, and what to collect if it continues>",
+ "keywords": "<10 to 15 lowercase search words separated by spaces, including other words customers might use for the same problem>"}`;
+
+export function articleDraftMessages(c: CaseForAi) {
+  return [
+    { role: 'system' as const, content: ARTICLE_PROMPT },
+    { role: 'user' as const, content: `<case>\n${formatCaseForAi(c)}\n</case>` },
+  ];
+}
+
+export type ArticleDraft = { title: string; content: string; keywords: string };
+
+// Reads the AI's article draft. Null if it is not usable. Lengths are cut to
+// what the knowledge base accepts (see validation.ts).
+export function parseArticleDraft(raw: string | null | undefined): ArticleDraft | null {
+  if (!raw) return null;
+  // Allow text around the JSON, for example a code fence.
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(raw.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== 'object') return null;
+  const d = data as Record<string, unknown>;
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const title = text(d.title).slice(0, 200);
+  const content = text(d.content).slice(0, 10000);
+  const keywords = text(d.keywords)
+    .toLowerCase()
+    .replace(/[,;]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 500);
+  if (!title || !content) return null;
+  return { title, content, keywords };
+}
+
 export function summaryMessages(c: CaseForAi) {
   return [
     { role: 'system' as const, content: SUMMARY_PROMPT },

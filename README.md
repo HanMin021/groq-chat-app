@@ -9,6 +9,9 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 ### For customers
 - Sign up and log in.
 - Chat with an AI assistant that answers from a searchable knowledge base. Replies appear word by word as they are written.
+- Each answer lists the knowledge base articles it is based on ("Sources"); click one to read the full article.
+- Smarter article search: finds the right article when the customer uses other words ("sign in" or "log in", "sound" or "audio", "license" or "licence") or makes a small typing mistake, and ranks the closest match first.
+- Remembers long chats: once a chat gets long, its older messages are summarised automatically, so the assistant still knows what the customer said earlier.
 - Replies in English, Malay, Mandarin and Cantonese.
 - Voice input and read-aloud replies (Chrome).
 - When the assistant has no answer, it drafts a support case. The customer checks the details and submits it; the AI never opens a case by itself.
@@ -35,6 +38,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Export to Excel: "Export" downloads the cases in the list (with the current search and filters) as an .xlsx file: one row per case (times to first reply and to resolve, rating, messages, files, language) and a Summary sheet with totals per agent, category and status.
 - Reply to customers inside the case.
 - Knowledge base editor: add, edit, and switch articles on or off.
+- Turn a solved case into an article: on a resolved or closed case, "Draft article" has the AI write a knowledge base article from it (without the customer's details). The agent edits it and saves it; it warns when an existing article may already cover the problem.
 - Cases have a category (login, audio, routing, reports, upgrades, licences, other). Each agent picks the categories they handle under "My skills", and a new case is assigned to the matching agent with the fewest open cases.
 - Email notifications: an agent is emailed when a case is assigned to them and when their customer replies (at most once per case every 10 minutes); all agents are emailed about an urgent case nobody has the skill for. Set `SMTP_HOST` in `server/.env` (`ethereal` for a free test inbox; see `.env.example`).
 - Knowledge gaps: customer questions that found no article, with a one-click "Write article".
@@ -48,7 +52,7 @@ An AI-powered customer service system for a contact centre vendor. Customers ask
 - Customers never receive agent email addresses.
 - Attached files: only allowed types, checked by their content (not just their name), always downloaded rather than opened as a web page, and visible only to agents and the case's customer.
 - Password reset links are stored only as a hash, work once and expire; the "forgot password" answer is the same whether or not the email has an account.
-- 206 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
+- 242 automated tests (Vitest) and a GitHub Actions workflow that runs lint, type checks, tests and a production build on every push.
 
 ## Architecture
 
@@ -188,9 +192,9 @@ database/    schema.sql (tables and sample data)
 
 - Prototype: not deployed, and not intended for real customer data yet.
 - The knowledge base and severity levels are sample content, not official Avaya information.
-- Knowledge search is keyword-based.
+- Knowledge search is keyword-based (with word endings, common synonyms, one-letter typos and ranking by how rare a word is), not meaning-based.
 - Voice features work in Chrome. Chrome's speech recognition sends audio to Google, so use fictional data only.
-- In long chats, only the most recent messages (up to 20, about 16,000 characters) are sent to the AI, so it may ask the customer to repeat older details.
+- In long chats, older messages are sent to the AI as a short summary, not word for word, so a small detail from early on may be lost.
 
 ## Roadmap
 
